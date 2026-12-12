@@ -11,9 +11,9 @@
  *
  * 约束：
  *   · 只输出数据集里已有的文本，不抓取、不内联图片（og:image 指向数据源的图床，仅展示）；
- *   · 概念页的文件名是概念名的百分号编码——与深链 #t=名 一致，可读且稳定；
+ *   · 概念页的文件名用概念名本身（去掉路径非法字符）——编码名会被服务器解码后找不到文件；
  *   · 不自动跳转：爬虫渲染 JS 后仍应停在这页；跳转交给用户点按钮。 */
-import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, rmSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -34,8 +34,14 @@ const clip = (s, n) => { const t = String(s || "").replace(/\s+/g, " ").trim(); 
 const ELE = { CRYO: "冰", HYDRO: "水", PYRO: "火", ELECTRO: "雷", ANEMO: "风", GEO: "岩", DENDRO: "草", VOID: "万能", ENERGY: "充能" };
 const costZh = cost => (Array.isArray(cost) ? cost : []).filter(c => c && c.type).map(c => `${c.count || 1}${ELE[String(c.type).replace(/^GCG_COST_(DICE_)?/, "")] || ""}`).join(" · ");
 const keyId = key => Number(String(key).slice(String(key).indexOf(":") + 1));
-/* 概念名 → 文件名：百分号编码（与深链同形）；保留 ASCII 字母数字与 -_.~，Windows / Pages 都安全 */
-const slug = name => encodeURIComponent(String(name)).replace(/[()'!*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+/* 概念名 → 文件名：直接用中文名（去掉路径分隔符等非法字符）。
+ * 不能用百分号编码当文件名：静态服务器会把请求 URL 解码后再找文件，
+ * /term/%E6%84%9F%E7%94%B5.html 会被解码成「感电.html」，编码名反而 404（Pages 实测）。
+ * canonical / 站内链接再用 encodeURIComponent 编码。 */
+const fileSlug = name => {
+  const t = String(name).replace(/[\/:*?"<>|\u0000-\u001f]/g, "_").replace(/[. ]+$/g, "").trim();
+  return (t || "term-" + String(name).length) + ".html";
+};
 
 /* ---------- 页面骨架 ---------- */
 function pageHtml({ title, description, canonical, image, jsonLd, body, keywords, cta = "../../index.html" }) {
@@ -91,6 +97,8 @@ for (const r of ds.records) {
   skillsByOwner.get(r.rel.ownerKey).push(r);
 }
 const cardDir = resolve(OUT, "card");
+/* 每次重新生成：上一次的页面（旧 id / 旧文件名）不能留在部署目录里 */
+rmSync(cardDir, { recursive: true, force: true });
 mkdirSync(cardDir, { recursive: true });
 const seenSlug = new Map();
 const urls = [];
@@ -129,6 +137,7 @@ ${r.desc.story ? `<h2>背景</h2><div class="box">${esc(r.desc.story)}</div>` : 
 
 /* ---------- 概念页（规则 / 关键词 / 状态 / 召唤物；牌面镜像与纯身份条目不单列） ---------- */
 const termDir = resolve(OUT, "term");
+rmSync(termDir, { recursive: true, force: true });
 mkdirSync(termDir, { recursive: true });
 let nTerm = 0;
 for (const g of ds.terms || []) {
@@ -139,7 +148,7 @@ for (const g of ds.terms || []) {
   if (!main) continue;                       /* 只是某张牌的另一个名字：卡牌页已经覆盖 */
   const text = main.desc.rules || main.desc.effect || "";
   if (!text.trim()) continue;
-  const file = slug(g.name) + ".html";
+  const file = fileSlug(g.name);
   if (seenSlug.has(file)) { console.warn("  概念页文件名冲突，跳过：", g.name, "↔", seenSlug.get(file)); continue; }
   seenSlug.set(file, g.name);
   const url = `${BASE}term/${file}`;
