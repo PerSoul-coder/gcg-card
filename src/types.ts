@@ -12,8 +12,8 @@
 /** 记录种类。与 domain 不同：skill 是独立种类但域仍是 skill，term 同理。 */
 export type RecordKind = "char" | "card" | "skill" | "term";
 
-/** 语义域，决定一条记录在界面上属于哪一类入口。 */
-export type Domain = "char" | "card" | "field" | "term" | "skill";
+/** 语义域，决定一条记录在界面上属于哪一类入口。enemy = PvE 魔物牌（角色牌形状，不可构筑）。 */
+export type Domain = "char" | "card" | "field" | "term" | "skill" | "enemy";
 
 /** 一条骰子/充能费用。type 是原始枚举（GCG_COST_DICE_*），count 是数量。 */
 export interface CostEntry {
@@ -21,13 +21,61 @@ export interface CostEntry {
   count: number;
 }
 
-/** 别名索引：norm 用于宽匹配（抹平引号/感叹号/空白），cosmetic 只抹平引号与空白。
- *  pinyin 是「空格分隔音节」的无声调全拼（如 "cheng ming zhi ke"）——全拼与首字母
- *  都能从它派生，只存这一份；检索的拼音匹配全部读这里，不再有独立的拼音索引文件。 */
+/** 技能/卡牌的“可选目标”提示（构建期从 targetList 归一）。 */
+export interface TargetHint {
+  type: string;
+  camp: string;
+  tags: string[];
+  hint: string;
+}
+
+/** 对局状态/增益的元数据：正负类型、附着提示、持续效果、计数 token 与图标。 */
+export interface BuffMeta {
+  type: string | null;
+  persist: string | null;
+  hint: string | null;
+  tokenName: string | null;
+  icon: string | null;
+  /** genshin-db 的状态类别（状态 / 战斗状态 / 队伍状态…）。 */
+  category?: string | null;
+  /** genshin-db 的计数类型（如可用次数 / 持续回合）。 */
+  counting?: string | null;
+}
+
+/** 基础伤害：元素码 + 所有 keyMap 里的伤害数值（如 2 / 5 两种条件分支）。 */
+export interface DamageInfo {
+  element: string;
+  values: number[];
+}
+
+/** 官方观测枢卡面变体：只存 URL 与标签，图片仍由官方托管（仅展示，不进 canvas 导出）。 */
+export interface ArtVariant {
+  /** 影幻 / 璀璨 / 地区别名——构建期已归一（去掉「牌面」后缀与错别字写法）。 */
+  label: string;
+  url: string;
+}
+
+/** 效果摘要：构建期从效果文本里抽出的确定数值，供筛选、相似卡与牌组医生直接读取。
+ *  d = 单次最大伤害；e = 伤害类型数组（物 / 冰 / 水 / 火 / 雷 / 风 / 岩 / 草 / 穿透，
+ *  角色牌为全部技能的并集）；h = 单次最大治疗；s = 单次最大护盾（具名护盾记 1）。
+ *  没有的项不写。 */
+export interface FxInfo {
+  d?: number;
+  e?: string[];
+  h?: number;
+  s?: number;
+}
+
+/** 别名索引：pinyin 是「空格分隔音节」的无声调全拼（如 "cheng ming zhi ke"）——
+ *  全拼与首字母都能从它派生，只存这一份；检索的拼音匹配全部读这里，不再有独立的拼音索引文件。
+ *  nick 是社区俗称/缩写（构建期合并，运行期只读）。
+ *  norm / cosmetic 是构建期的归一化键，运行时没有任何读取点，v2.1 起不再入包
+ *  （保留为可选字段只为读得懂旧缓存）。 */
 export interface Aliases {
-  norm: string;
-  cosmetic: string;
+  norm?: string;
+  cosmetic?: string;
   pinyin: string;
+  nick?: string[];
 }
 
 /** 文本按用途分流。三者不可混用：story 是叙事，永远不参与链接与反链。 */
@@ -38,6 +86,10 @@ export interface Desc {
   story: string;
   /** 规则术语释义：参与链接与检索，但不与 effect 重复计入。 */
   rules: string;
+  /** 打出时文本（piovium playingDescription；与 effect 不同才写入）。 */
+  play?: string;
+  /** 动态描述（piovium dynamicDescription；极少卡牌有）。 */
+  dynamic?: string;
 }
 
 /** 牌面资源引用。只存引用，不存 URL——URL 拼接属于资源层职责。 */
@@ -48,6 +100,14 @@ export interface Art {
   /** char/card = 有真牌面；none = 非实体无牌面（历史变体等）；
       state/summon/team/attach = 对局实体卡壳配色类（与 .noart[data-kind] 同名）。 */
   kind: "char" | "card" | "none" | "state" | "summon" | "team" | "attach";
+  /** 数据源资源名（角色头像/技能图标），由资源层拼 image/raw URL。 */
+  icon?: string;
+  /** 状态/召唤物的 buff 图标资源名。 */
+  buffIcon?: string;
+  /** 官方托管的牌面图地址：数据源没有牌面图的 PvE 魔物牌用它（仅展示，不进 canvas 导出）。 */
+  official?: string;
+  /** 官方观测枢卡面变体（影幻 / 璀璨等；仅展示，不进 canvas 导出）。 */
+  variants?: ArtVariant[];
 }
 
 export interface Stats {
@@ -71,6 +131,8 @@ export interface Rel {
   ownerKind: "char" | "card" | null;
   relatedCharacterId: number | null;
   relatedCharacterKey: string | null;
+  /** PvE 魔物牌的关联魔物 id（观测枢「相关敌人与魔物」：芒 / 荒、本体 / 分身）。 */
+  links?: number[];
 }
 
 /** 构建期算好的一次性判定。运行时只读，不再做启发式推断。 */
@@ -86,12 +148,14 @@ export interface Flags {
   /** 名字属于某个身份（角色 / 卡牌），释义却不同（如角色的形态说明）。
       概念页保留该条目，检索不再单列——否则同一张牌会在两个栏目各出现一次。 */
   dupIdentity?: boolean;
-  /** 补充库条目与接回的身份同名同写法（概念索引种类归并的判据之一）。 */
+  /** 补充库条目与接回的身份同名同写法（构建期判定概念种类时用，不入包）。 */
   sameIdentity?: boolean;
   /** 测试牌（数据源标记 GCG_TAG_TEST）。 */
   test: boolean;
-  /** 对局实体（永不进牌组）。 */
-  entity: boolean;
+  /** beta 通道记录（默认不进卡池/检索，开启前瞻后可见）。 */
+  beta?: boolean;
+  /** PvE 魔物牌：角色牌形状，永不可加入牌组。 */
+  enemy?: boolean;
 }
 
 /** 技能独有字段。 */
@@ -143,6 +207,27 @@ export interface GcgRecord {
   stateId?: number | null;
   altCount?: number;
   hidden?: boolean;
+  /* ---------- v2 增强字段（全部可选，旧数据/旧缓存可继续读） ---------- */
+  /** 可选目标提示（技能/卡牌的 targetList）。 */
+  targets?: TargetHint[];
+  /** 状态/增益元数据（piovium buffType/hintType/persistEffectType…）。 */
+  buff?: BuffMeta;
+  /** 基础伤害（构建期从技能 keyMap 归一）。 */
+  damage?: DamageInfo;
+  /** 效果摘要（伤害 / 元素 / 治疗 / 护盾的最大单次值）。 */
+  fx?: FxInfo;
+  /** 目标类别（我方角色 / 敌方角色 / 召唤物 / 支援牌），构建期由 targets 归一。 */
+  aims?: string[];
+  /** 角色称号（“循循守月·甘雨”）。 */
+  storyTitle?: string;
+  /** 多元素角色可汲取的副元素（若陀龙王等）。 */
+  subElements?: string[];
+  /** 对局实体在角色倒下后仍保留（召唤物/状态少数条目）。 */
+  remainAfterDie?: boolean;
+  /** 获取方式（genshin-db source / HoYoWiki 获取方式）。 */
+  obtain?: string[];
+  /** 获取方式的归一类别（初始获得 / 卡牌商店 / 角色邀约 / 酒馆挑战 / 活动 / 等级奖励 / 其他）。 */
+  obtainKind?: string;
 }
 
 export interface DatasetStats {
@@ -162,6 +247,18 @@ export interface DatasetStats {
   /** 概念索引的名字数与条目数（一个名字可对应多条：既是卡牌又是关键词）。 */
   conceptNames: number;
   conceptEntries: number;
+  /** v2 增强计数（可选，旧数据缺失时按 0/undefined 处理）。 */
+  historyVersions?: number;
+  rules?: number;
+  cardBacks?: number;
+  cardBoxes?: number;
+  levelRewards?: number;
+  obtain?: number;
+  targets?: number;
+  variants?: number;
+  enemies?: number;
+  squareDecks?: number;
+  news?: number;
 }
 
 /** 概念索引的一组条目：同一个名字可能属于多种概念，按展示顺序排列。 */
@@ -170,14 +267,196 @@ export interface TermGroup {
   entries: Array<{ key: string; kind: string }>;
 }
 
+/* ---------- 历史版本（构建期 diff，运行时只读） ---------- */
+export interface HistoryChange {
+  v: string;
+  /** balance：数值/费用/文本等玩法改动；text：纯文案/格式；metadata：版本号/卡面等修正。 */
+  kind: "balance" | "text" | "metadata";
+  /** 字段名 → [旧值, 新值]。 */
+  fields: Record<string, [unknown, unknown]>;
+  skills?: HistorySkillChange[];
+}
+export type HistorySkillChange =
+  | { id: number; changed: Record<string, [unknown, unknown]> }
+  | { id: number; added: unknown }
+  | { id: number; removed: unknown };
+
+export interface HistoryData {
+  versions: string[];
+  latestVersion: string;
+  generatedAt: string;
+  /** 记录 id（数字段）→ 变化列表，按版本升序。 */
+  changes: Record<string, HistoryChange[]>;
+  /** 版本 → 新增记录 key。 */
+  added: Record<string, string[]>;
+  /** 版本 → 被移除记录的 key。只用于“这张牌在该版本里还不存在”的存在性判断——
+   *  被移除的牌不在最新数据里，没有可供重建的起点，所以不保留原记录。 */
+  removed: Record<string, string[]>;
+}
+
+/* ---------- beta 前瞻 ---------- */
+export interface BetaRecord {
+  key: string;
+  id: number;
+  kind: "char" | "card";
+  name: string;
+  typeRaw?: string;
+  typeZh?: string;
+  element?: string;
+  hp?: number | null;
+  energy?: number | null;
+  share?: number | null;
+  effect?: string;
+  story?: string;
+  art?: boolean;
+  tags?: string[];
+  playCost?: CostEntry[];
+  sinceVersion?: string;
+}
+export interface BetaChange {
+  id: string;
+  name: string;
+  fields: Record<string, [unknown, unknown]>;
+}
+export interface BetaData {
+  version: string;
+  generatedAt: string;
+  added: BetaRecord[];
+  changed: BetaChange[];
+}
+
+/* ---------- 规则 / 收藏 / 来源 ---------- */
+export interface RuleSection {
+  id: number;
+  name: string;
+  rules: Array<{ title: string; content: string; image?: string }>;
+}
+/* genshin-db 的 tcgkeywords 不单设集合：实测 146 条全部已作为术语记录存在于 records（概念补充库
+   的来源相同），再存一份只是重复——关键词释义一律走概念索引。 */
+export interface CardBack {
+  id: number;
+  name: string;
+  description?: string;
+  source?: string;
+  rarity?: number;
+}
+export interface CardBox {
+  id: number;
+  name: string;
+  description?: string;
+  source?: string;
+  rarity?: number;
+}
+export interface LevelReward {
+  id: number;
+  name: string;
+  exp?: number;
+  unlock?: string;
+  /** 该等级发放的奖励（名称 / 数量；id 为游戏内道具 id）。 */
+  rewards?: Array<{ id: number; name: string; count: number }>;
+}
+export interface SourceMeta {
+  id: string;
+  name: string;
+  url?: string;
+  license?: string;
+  note?: string;
+}
+
+/* ---------- 官方卡牌广场样本（构建期快照；只反映出现频率，不含胜率） ---------- */
+/** 一套社区牌组样本。a 是 [卡牌 id, 份数, 卡牌 id, 份数 …] 的扁平数组；
+ *  d 是创建日（北京时间所在日距 1970-01-01 的天数，× 86400000 得当日 UTC 零点）；
+ *  l / v 是快照时的点赞数 / 浏览数。分享码不入包：需要时由 id 运行时重新编码。 */
+export interface SquareDeck {
+  c: number[];
+  a: number[];
+  t: string;
+  u: string;
+  d: number;
+  l: number;
+  v: number;
+}
+export interface SquareData {
+  /** 快照日期（YYYY-MM-DD）。 */
+  at: string;
+  n: number;
+  decks: SquareDeck[];
+}
+
+/* ---------- KQM 经典参考牌组（2024-03 快照，版本停留在 3.x / 4.0） ---------- */
+export interface KqmDeck {
+  name: string;
+  /** 最后更新的游戏版本（如 "4.0"）。 */
+  ver: string;
+  tags: string[];
+  c: number[];
+  a: number[];
+  note: string;
+  video: string;
+  good: number[];
+  bad: number[];
+}
+export interface KqmData {
+  at: string;
+  commit: string;
+  decks: KqmDeck[];
+}
+
+/* ---------- 环境情报（米游社公告 / 热斗档期；只存标题与摘要） ---------- */
+export interface NewsItem {
+  id: string;
+  title: string;
+  /** 发布时间（epoch 秒）。 */
+  at: number;
+  forum: string;
+  official: boolean;
+  summary: string;
+  url: string;
+  views: number;
+  likes: number;
+  /** patch 版本调整说明 / hotmode 热斗模式 / event 活动赛事 / guide 攻略与牌组。 */
+  kind: "patch" | "hotmode" | "event" | "guide";
+  /** 热斗档期（官方公告的「活动时间」，北京时间 YYYY-MM-DD HH:mm）。 */
+  start?: string;
+  end?: string;
+  /** 热斗特殊规则条目。 */
+  rules?: string[];
+}
+export interface NewsData {
+  at: string;
+  items: NewsItem[];
+}
+
 export interface Dataset {
-  /** 数据格式版本，用于运行时判断是否需要丢弃旧缓存。 */
+  /** 数据格式版本，用于运行时判断是否需要丢弃旧缓存。v2 起含增强字段与历史/beta。 */
   v: number;
   builtAt: string;
   stats: DatasetStats;
   records: GcgRecord[];
   /** 概念索引：名字 → 条目。收录、去重、排序全部在构建期算好。 */
   terms: TermGroup[];
+  /** 最新正式版本（如 v7.2.0）。 */
+  latestVersion?: string;
+  /** beta 通道版本（如 v7.2.54-beta）；无 beta 时 null。 */
+  betaVersion?: string | null;
+  /** 36 版本调整史；构建期生成、运行时只读。 */
+  history?: HistoryData;
+  /** beta 差异；默认不进卡池/检索。 */
+  beta?: BetaData | null;
+  /** genshin-db 结构化规则章节。 */
+  rules?: RuleSection[];
+  /** 官方卡牌广场牌组样本（构建期快照；只反映出现频率，不含胜率）。 */
+  square?: SquareData | null;
+  /** KQM 经典参考牌组（2024-03 快照，不代表当前环境）。 */
+  kqm?: KqmData | null;
+  /** 环境情报：版本说明 / 热斗档期 / 活动赛事 / 攻略（米游社快照）。 */
+  news?: NewsData | null;
+  /** 卡背 / 牌盒 / 等级奖励（收藏与 PvE 用）。 */
+  cardBacks?: CardBack[];
+  cardBoxes?: CardBox[];
+  levelRewards?: LevelReward[];
+  /** 数据来源与许可清单。 */
+  sources?: SourceMeta[];
 }
 
 /** 构建期与运行时共同接受的最小记录形状校验。 */
@@ -298,6 +577,25 @@ export interface PoolEntry {
      压平成一个 string 就重新打开「误链简介」的事故面；检索走 descAll。 */
   /** 名称 + 描述的小写全文，供描述检索直接 includes，避免每次重新拼接。 */
   descAll: string;
+  /** 社区俗称/缩写（检索用）。 */
+  nick?: string[];
+  /** 可选目标提示。 */
+  targets?: TargetHint[];
+  /** 基础伤害（技能/卡牌）。 */
+  damage?: DamageInfo;
+  /** 状态/增益元数据。 */
+  buff?: BuffMeta;
+  /** 获取方式与归一类别。 */
+  obtain?: string[];
+  obtainKind?: string;
+  /** beta 通道记录。 */
+  beta?: boolean;
+  /** PvE 魔物牌（不可构筑）。 */
+  enemy?: boolean;
+  /** 效果摘要（伤害 / 元素 / 治疗 / 护盾）。 */
+  fx?: FxInfo;
+  /** 目标类别（我方角色 / 敌方角色 / 召唤物 / 支援牌），构建期归一，多值。 */
+  aims?: string[];
 }
 
 /* ---------- 技能条目 ----------
@@ -330,6 +628,11 @@ export interface SkillEntry {
   ownerCardId?: number | null;
   art?: Art | null;
   linkable?: boolean;
+  /** v2：技能图标、基础伤害、目标提示、效果摘要。 */
+  icon?: string;
+  damage?: DamageInfo;
+  targets?: TargetHint[];
+  fx?: FxInfo;
 }
 
 /* ---------- 牌组存储 ----------
@@ -354,6 +657,59 @@ export interface Deck {
 export interface Draft {
   chars: number[];
   cards: Map<number, number>;
+}
+
+/** 牌组医生的一条提示：错误阻断分享码；警告/建议只展示。
+ *  rule 是规则手册里可跳转的章节标题（没有对应章节就不写）；ver 标明这条只在指定版本下成立。 */
+export interface DeckIssue {
+  level: "err" | "warn" | "info";
+  text: string;
+  ids: number[];
+  rule?: string;
+  ver?: string;
+}
+export interface DeckAnalysis {
+  issues: DeckIssue[];
+  /** 缺卡清单：按「我的拥有」标记，牌组里还没拿到的牌（用户从未标记过拥有时为空数组）。 */
+  missing: MissingCard[];
+  stats: {
+    avgDice: number;
+    zeroCost: number;
+    cardCount: number;
+    combatActions: number;
+    fastActions: number;
+    support: number;
+    weapons: number;
+    artifacts: number;
+    evolution: string[];
+    maxHit: number;
+    heals: number;
+    shields: number;
+  };
+}
+export interface MissingCard {
+  id: number;
+  name: string;
+  count: number;
+  /** 获取方式类别（角色邀约 / 卡牌商店 / …）。 */
+  kind: string;
+  /** 获取方式原文。 */
+  text: string;
+}
+
+/* ---------- 对局记录（本地存储，随备份导出） ---------- */
+export interface MatchRecord {
+  /** 毫秒时间戳，兼作 id。 */
+  at: number;
+  /** 我方牌组 id（80-deck 的 Deck.id）；临时导入的牌组没有对应项时为 null。 */
+  deckId: number | null;
+  /** 我方三名角色。 */
+  chars: number[];
+  /** 对手三名角色（可只填已知的）。 */
+  opp: number[];
+  first: boolean;
+  win: boolean;
+  note: string;
 }
 
 /* ---------- 牌组限制与打出限制 ----------
@@ -395,6 +751,8 @@ export interface SearchHit {
   ckind?: string;
   /** 描述命中的原文（descSnippet 在渲染时切片高亮）——瓦片要解释「为什么命中」。 */
   descText?: string;
+  /** 命中的社区俗称（match=alias 时用于结果行说明）。 */
+  alias?: string;
 }
 
 /** 检索建议（输入框下拉）的一条：gap 越小越靠前。 */

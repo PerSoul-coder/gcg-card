@@ -1,8 +1,8 @@
 /* 70-search.ts —— 检索：卡牌、概念、技能的统一定位与建议。 */
-import { BROWSE_DIMS, browseFilter, browseState, passFilter, renderBrowse, renderBrowseResults, syncBrowseHash, emptyBrowseFilters } from "./85-views";
+import { BROWSE_DIMS, browseExtraPass, browseFilter, browseState, passFilter, renderBrowse, renderBrowseResults, syncBrowseHash, emptyBrowseFilters } from "./85-views";
 import { $ } from "./core/dom";
 import { pool } from "./45-pool";
-import { recordOfId, nameCmp } from "./data/records";
+import { recordOfId, nameCmp, isEnemyId } from "./data/records";
 import { KIND_ZH, backlinks } from "./50-backlinks";
 import { conceptTextOf, escapeRe, termEntries, termIndex } from "./40-concepts";
 import { dataReady, ensureData } from "./20-data";
@@ -27,7 +27,7 @@ import { dataReady, ensureData } from "./20-data";
    同一分数内：角色 > 卡牌 > 概念；可构筑版本 > 历史变体；短名优先。
    范围开关（标题/拼音/描述）只决定哪些字段参与命中，不改变上述层级分数；
    检索语料始终是"当前牌库"（受牌库筛选约束），概念仅在筛选时按引用关系收敛。 */
-const searchState: { q: string; results: SearchHit[]; filter: string; corpusKey: string } = { q: "", results: [], filter: "", corpusKey: "" };
+const searchState: { q: string; results: SearchHit[]; filter: string } = { q: "", results: [], filter: "" };
 /* 搜索范围：只决定关键词去哪些字段里找，与牌库筛选（缩小卡池）是两套独立状态 */
 function loadSearchScope() {
   try {
@@ -40,9 +40,8 @@ type SearchScope = { title: boolean; pinyin: boolean; desc: boolean };
 const searchScope: SearchScope = loadSearchScope();
 function saveSearchScope() { try { localStorage.setItem(STORAGE_KEYS.searchScope, JSON.stringify(searchScope)); } catch (e) {} }
 const browseActive = () => BROWSE_DIMS.some(d => browseState[d] !== "");
-const corpusKey = () => BROWSE_DIMS.map(d => browseState[d]).join("|");
 /* 检索基于当前牌库：牌库筛选生效时只在该结果集内检索，避免"搜到了却被筛掉" */
-function searchCorpus() { return browseActive() ? pool.filter(x => passFilter(x, browseState)) : pool; }
+function searchCorpus() { return browseActive() ? pool.filter(x => passFilter(x, browseState) && browseExtraPass(x)) : pool.filter(browseExtraPass); }
 /* 概念不在牌库里：筛选生效时，只保留被当前牌库条目引用过的概念 */
 function conceptInCorpus(name, corpusIds) {
   if (!corpusIds) return true;
@@ -191,22 +190,60 @@ function fuzzyScore(ctx, forms) {
   return null;
 }
 
-function scoreName(ctx, name, englishName, sc = searchScope): { score: number; match: string; note?: string } | null {
+/* 社区俗称/缩写：官方名优先。俗称精确命中（18）排在官方前缀之后、全拼 / 首字母精确命中之前；
+ * 俗称前缀（37）排在首字母精确命中之后——「gy」应当先给出首字母正好是 gy 的甘雨，
+   而不是缩写 gys / gydcb 的两张牌。俗称通常很短（gy / 椰羊 / hbsj），只在标题范围开启时参与。 */
+function aliasScore(ctx, aliases: string[] | undefined): { score: number; match: string; note: string } | null {
+  if (!aliases || !aliases.length) return null;
+  let best: { score: number; match: string; note: string } | null = null;
+  for (const a of aliases) {
+    const t = normCompact(a);
+    if (!t || !ctx.compact) continue;
+    let cand: { score: number; match: string; note: string } | null = null;
+    if (t === ctx.compact) cand = { score: 18, match: "alias", note: a };
+    else if (t.startsWith(ctx.compact)) cand = { score: 37, match: "alias", note: a };
+    else if (ctx.len >= 3 && t.includes(ctx.compact)) cand = { score: 46, match: "alias", note: a };
+    else if (ctx.len >= 3) {
+      const m = subseqWindow(ctx.compact, t);
+      if (m && m.gap <= Math.max(1, Math.floor(ctx.compact.length / 2))) cand = { score: 58 + Math.min(m.gap * 2, 8), match: "alias", note: a };
+    }
+    if (cand && (!best || cand.score < best.score)) best = cand;
+  }
+  return best;
+}
+
+function scoreName(ctx, name, englishName, sc = searchScope, aliases?: string[]): { score: number; match: string; note?: string } | null {
   let best: { score: number; match: string; note?: string } | null = null;
-  const take = (r: { score: number; match: string; note?: string } | null) => { if (r && (!best || r.score < best.score)) best = r; };
+  let aliasHit: { score: number; match: string; note?: string } | null = null;
+  let pyHit: { score: number; match: string; note?: string } | null = null;
+  /* 同一个名字上，全拼 / 首字母的命中比「俗称前缀」更能解释这次命中：社区别名表里的
+     缩写（fnn、gy、jslyzh）本身就是首字母，标成「俗称」反而让人看不懂。
+     best 在闭包里改写，TS 看不到它的收窄，所以这里用 bestScore 判断「胜出的是谁」 */
+  let bestScore = Infinity;
+  const take = (r: { score: number; match: string; note?: string } | null) => { if (r && r.score < bestScore) { best = r; bestScore = r.score; } };
   if (sc.title) {
     take(literalScore(ctx, name));
+    const al = aliasScore(ctx, aliases);
+    aliasHit = al;
+    take(al);
     if (ctx.latin) {
       take(englishScore(ctx, englishName));
       if (ctx.len >= 4 && withinOneEdit(ctx.compact, normCompact(englishName))) take({ score: 64, match: "fuzzy", note: "英文名近似" });
     }
   }
   if (sc.pinyin && ctx.latin) {
-    take(pinyinScore(ctx, name));
+    pyHit = pinyinScore(ctx, name);
+    take(pyHit);
     if (ctx.len >= 4) {
-      const py = pinyinOf(name);
-      if (py && withinOneEdit(ctx.compact, py.full)) take({ score: 66, match: "fuzzy", note: py.full });
+      const p = pinyinOf(name);
+      if (p && withinOneEdit(ctx.compact, p.full)) take({ score: 66, match: "fuzzy", note: p.full });
     }
+  }
+  /* 俗称命中与拼音命中落在同一个名字上、而这条俗称本身就是该名字的拼音（缩写 fnn / gy /
+     jslyzh 都是首字母）时，标成「首字母 / 拼音」——分数不变，只换一个看得懂的解释 */
+  if (aliasHit && pyHit && aliasHit.score <= bestScore) {
+    const py = pinyinOf(name), a = normCompact(aliasHit.note);
+    if (py && (py.initials.startsWith(a) || py.full.startsWith(a))) return { ...pyHit, score: aliasHit.score, note: aliasHit.note };
   }
   if (!best && ctx.len >= 2) {
     /* 中文近似写法（错一个字）：如「芙宁那」→「芙宁娜」，属于标题容错 */
@@ -228,10 +265,12 @@ function scoreName(ctx, name, englishName, sc = searchScope): { score: number; m
 }
 
 function compareResults(a, b) {
+  /* 魔物牌排在可构筑角色之后、卡牌之前：同名时玩家要找的几乎总是能进牌组的那张 */
   const W = { char: 0, card: 1, concept: 2 };
+  const w = x => (x.kind === "char" && isEnemyId(x.id) ? 0.5 : W[x.kind]);
   const bb = x => (x.kind === "concept" || x.buildable ? 0 : 1);
   return a.score - b.score
-    || W[a.kind] - W[b.kind]
+    || w(a) - w(b)
     || bb(a) - bb(b)
     || a.name.length - b.name.length
     || nameCmp(a.name, b.name);
@@ -246,11 +285,11 @@ function searchCards(q: string, opts: { scope?: SearchScope; corpus?: PoolEntry[
   const out: SearchHit[] = [];
   const descOut: SearchHit[] = [];
   const nameKeys = new Set();
-  const push = (kind: SearchHit["kind"], id: number | null, name: string, extra: Partial<SearchHit>, src?: { englishName?: string; description?: string }) => {
-    const s = scoreName(ctx, name, src && src.englishName, sc);
+  const push = (kind: SearchHit["kind"], id: number | null, name: string, extra: Partial<SearchHit>, src?: { englishName?: string; description?: string; nick?: string[] }) => {
+    const s = scoreName(ctx, name, src && src.englishName, sc, src && src.nick);
     if (!s) return false;
     nameKeys.add(kind + ":" + name);
-    out.push({ kind, id, name, score: s.score, match: s.match, note: s.note, ...extra });
+    out.push({ kind, id, name, score: s.score, match: s.match, note: s.note, ...(s.match === "alias" ? { alias: s.note } : {}), ...extra });
     return true;
   };
 
@@ -361,10 +400,11 @@ function nearNames(q, limit = 6) {
   const seen = new Set();
   return out.filter(x => { const k = x.kind + ":" + x.name; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, limit);
 }
-/* 检索结果分类 chips 的固定顺序（与 12-model.js 的类型序一致，概念收尾） */
-const CAT_ORDER = ["角色", "装备牌", "支援牌", "事件牌", "队伍状态", "状态牌", "召唤物", "附加状态", "技能", "概念"];
+/* 检索结果分类 chips 的固定顺序（与 12-model.js 的类型序一致，概念收尾）；
+   魔物牌紧跟事件牌——它是角色牌形状的 PvE 资料，但不属于「角色」那一栏 */
+const CAT_ORDER = ["角色", "装备牌", "支援牌", "事件牌", "魔物牌", "队伍状态", "状态牌", "召唤物", "附加状态", "技能", "概念"];
 function resultTypeLabel(r) {
-  if (r.kind === "char") return "角色";
+  if (r.kind === "char") return isEnemyId(r.id) ? "魔物牌" : "角色";
   if (r.kind === "card") return recordOfId(r.id)?.typeZh || "卡牌";
   if (r.kind === "skill") return "技能";
   /* 技能命中单列「技能」组：它们有自己的技能页（费用/所属/牌面），
@@ -412,7 +452,6 @@ function toggleSearchScope(k) {
   saveSearchScope();
   if (searchState.q) {
     searchState.results = searchCards(searchState.q, { corpus: browseFilter() });
-    searchState.corpusKey = corpusKey();
   }
   renderBrowseResults();
 }
@@ -424,7 +463,7 @@ function clearBrowseFilters() {
 
 /* ---------- 输入建议（combobox）：输入即出候选，↑↓ 选择，Enter 检索全部 ---------- */
 const HOT_WORDS = ["感电", "护盾", "天赋", "芙宁娜", "幻戏", "秘传", "万能元素", "下落攻击"];
-const MATCH_ZH = { pinyin: "拼音", initials: "首字母", fuzzy: "模糊", en: "英文", desc: "释义", segment: "词首" };
+const MATCH_ZH = { pinyin: "拼音", initials: "首字母", fuzzy: "模糊", en: "英文", desc: "释义", segment: "词首", alias: "俗称" };
 const sugState: { open: boolean; items: SuggestHit[]; idx: number } = { open: false, items: [], idx: -1 };
 let sugTimer = 0;
 
@@ -448,7 +487,7 @@ function matchChip(r) {
 }
 
 function sugKindLabel(r) {
-  if (r.kind === "char") return "角色";
+  if (r.kind === "char") return isEnemyId(r.id) ? "魔物牌" : "角色";
   if (r.kind === "card") return recordOfId(r.id)?.typeZh || "卡牌";
   /* 技能建议标具体类型（特技 / 元素战技…），与检索瓦片同一口径 */
   if (r.ckind === "skill") {
@@ -530,7 +569,6 @@ function selectSuggest(i) {
   searchState.q = name;
   searchState.filter = "";
   searchState.results = searchCards(name, { corpus: browseFilter() });
-  searchState.corpusKey = corpusKey();
   renderBrowseResults();
   syncBrowseHash();
   const box = $("browseResults");
@@ -556,4 +594,4 @@ async function refreshSuggest() {
   renderSuggestItems(v, searchCards(v, { limit: 8, noDesc: true, corpus: browseFilter() }));
 }
 
-export { searchState, loadSearchScope, searchScope, saveSearchScope, browseActive, corpusKey, searchCorpus, conceptInCorpus, CARD_LIKE_KINDS, conceptEntriesOf, isConceptRow, conceptKeyOf, HAN_RE, normCompact, pinyinOf, queryCtx, segmentsOf, literalScore, englishScore, pinyinScore, subseqWindow, withinOneEdit, fuzzyScore, scoreName, compareResults, searchCards, nearNames, CAT_ORDER, resultTypeLabel, loadRecent, pushRecent, scopeRow, inputHint, toggleSearchScope, clearBrowseFilters, HOT_WORDS, MATCH_ZH, sugState, matchChip, sugKindLabel, hlText, renderSuggestItems, openSuggest, closeSuggest, moveSuggest, selectSuggest, refreshSuggest };
+export { searchState, loadSearchScope, searchScope, saveSearchScope, browseActive, searchCorpus, conceptInCorpus, CARD_LIKE_KINDS, conceptEntriesOf, isConceptRow, conceptKeyOf, HAN_RE, normCompact, pinyinOf, queryCtx, segmentsOf, literalScore, englishScore, pinyinScore, subseqWindow, withinOneEdit, fuzzyScore, scoreName, compareResults, searchCards, nearNames, CAT_ORDER, resultTypeLabel, loadRecent, pushRecent, scopeRow, inputHint, toggleSearchScope, clearBrowseFilters, HOT_WORDS, MATCH_ZH, sugState, matchChip, sugKindLabel, hlText, renderSuggestItems, openSuggest, closeSuggest, moveSuggest, selectSuggest, refreshSuggest };

@@ -733,3 +733,70 @@ TermEntry desc/story 下沉后，同构哑弹与散落约定的清除：
 - **触屏禁用位移/缩放悬停效果**：不留合成层；卡壳不额外发请求（状态图标只在不可构筑条目上）。
 
 实测（Edge，1440×950 / 390×844，滚动 90 次到底）：滚动帧 p95 从 33.4ms 降到 16.8ms，超 32ms 的帧从 30~43 个降到 1~12 个，50ms 级长任务消失；DOM 节点 17.9k → 7.8~11k，DOM 内瓦片 648 → 208 张，堆占用 7MB → 6MB。
+
+---
+
+## 18. v2 增强（2026-12）：契约、冗余审计与新增模块
+
+本节记录 `docs/ENHANCEMENT.md` 落地后的**实际形状**。它覆盖前文的若干历史描述（数据契约以本节为准）。
+
+### 18.1 数据集 v2 的最终契约
+
+`dataset.json` 顶层：`v/builtAt/latestVersion/betaVersion/stats/records/terms/history/beta/rules/square/kqm/news/cardBacks/cardBoxes/levelRewards/sources`。
+
+记录（`GcgRecord`）相对 v1 的净变化：
+
+- 新增：`fx`（`{ d, e[], h, s }` 效果摘要）、`aims`（目标类别）、`art.official`（官方托管的魔物头像）、`art.variants`（影幻 / 璀璨 / 地区牌面）、`rel.links`（同族魔物）、`obtainKind`、`storyTitle`。
+- 删除（运行时无读取点）：`desc.raw`（带 color 标记的原始文本）、`keyMap`、`baseDamage`（与 `damage` 重复）、`art.iconHash`、`buff.token`、`flags.entity`、`flags.sameIdentity`、`aliases.norm/cosmetic`、`keywords` 集合（genshin-db `tcgkeywords` 146 条已全部存在于术语表）。
+- 魔物牌：`kind:"char"` + `typeRaw:"GCG_CARD_MONSTER"` + `domain:"enemy"` + `flags.enemy`，id 3xxx–6xxx；`version:""`（无版本史），`share:null`（永不可构筑），技能键 `skill:char:<魔物id>:<技能id>`。这样详情 / 技能页 / 反链 / 检索可直接复用角色那一套渲染；卡池用 `PoolEntry.enemy` 区分，检索分类单列「魔物牌」。
+
+### 18.2 冗余审计（按「运行时有没有读取点」逐字段）
+
+| 处理 | 字段 / 集合 | 理由 |
+| --- | --- | --- |
+| 删除 | `desc.raw`、`keyMap`、`baseDamage`、`iconHash`、`buff.token`、`flags.entity`、`flags.sameIdentity`、`aliases.norm/cosmetic` | 运行时不读；`raw` 只是渲染中间物，`baseDamage` 与 `damage` 重复 |
+| 删除 | `dataset.keywords`（146 条） | 与术语表完全重复（实测 146/146 已存在） |
+| 删除 | changelog 的 `fields.rawDescription` 差分、`removed` 全文、技能 added/removed 全对象 | 运行时只读 description 差分与 key 列表（496 KB → 261 KB） |
+| 删除 | 卡面码 / 时长 / 点赞以外的 UGC 正文字段 | 只存结构化字段与外链；正文与图片不入库 |
+| 保留 | `searchText`、`terms`、`poolStats`、`fx`、`aims`、`obtain`、`art.variants`、`square/kqm/news` | 预计算换启动期零计算，或直接支撑新功能 |
+| 保留 | 36 版本 changelog（261 KB 源文件） | 时间机器与版本动态的唯一数据源；gzip 后约 90 KB |
+
+体积：`dataset.json` 5.2 MB → gzip 606.8 KB / br 374.2 KB；单文件 1.40 MB（gzip 787 KB）。上限从 1.3 MB 放宽到 **3 MB**（产品约束：单文件离线可分发），`tests/test-single.mjs` 同时守下限（防数据集漏内联）。
+
+### 18.3 构建期快照（`scripts/snapshot-*.mjs`）
+
+- **官方观测枢**（`hoyowiki.json`，495 条）：菜单 17/18/19/46；获取方式、牌面变体、魔物头像与「相关敌人与魔物」。图片由官方托管，运行时仅展示、不进 canvas 导出。
+- **官方卡牌广场**（`cardsquare.json`，937 套）：推荐序信息流 20 条/页、游标分页、400 ms 间隔；`card_code` 与既有分享码同格式（实测可直接被现有编解码处理，ENHANCEMENT 里「双码待实现」的说法不再成立）。只存结构化字段；`exclude.json` 支持按分享码下架。
+- **KQM**（`kqm.json`，14 套）：`KQM-git/genshin-tcg-deck-list`（Apache-2.0，commit 648628cf）。牌组码解码规则：去掉 `[!=?]`，每 token 两个字符，前 3 个是角色；带 `.` 的 token 表示 2 张。英文名在构建期映射到本项目 id；映射不全的牌组不进数据集。
+- **米游社**（`news.json`，78 条）：`searchPosts` + `getPostFull`，只存标题 / 时间 / 版块 / 摘要 / 链接 / 互动数；官方热斗公告另抽「活动时间」与「特殊规则」条目。匿名可读，无需 DS/Cookie。
+
+新增 npm 脚本：`snapshot:cardsquare / kqm / hoyowiki / news`。原始响应只进 `gi-data/_cache/`（gitignore）；快照失败不覆盖已有产物。
+
+### 18.4 运行时新增模块
+
+| 模块 | 职责 | 关键约定 |
+| --- | --- | --- |
+| `src/82-doctor.ts` | 牌组医生：元素幻变 / 武器无人可装 / 打出前提 / 支援区与武器位容量 / 元素骰来源 / 均费 / 缺卡清单 / 版本合法性 | 三级（err/warn/info）；每条可带规则名（术语存在才可点）与关联卡；不评分、不预测胜率 |
+| `src/data/community.ts` | 广场样本的出现率 / 三人组 / 按牌组筛选 / 分享码重建；KQM；情报与热斗档期状态 | 统计按快照对象记忆；对外数字必须带 n 与快照日期，文案固定「样本热度，非胜率」 |
+| `src/data/ownership.ts` | 「我的拥有」标记 | 独立于收藏；只收池内 id；随备份导出；数据更新后 prune |
+| `src/data/matches.ts` | 个人对局记录 | 上限 500 条；字段单点消毒；统计只描述，胜率永远带样本量 |
+| `src/54-kb.ts` | 资料库八个分区 + `#kb=…` 深链 | 列表分块（24 条/批）；输入控件只重绘结果区；外部链接标 `noopener noreferrer nofollow` |
+| `src/replay.ts` | gi-tcg `gameLog.json` 回放查看器（独立页） | 只还原暂停点状态（引用 DAG / `$$` 定义占位）；1.4 MB 级日志不解析内部事件；名字表 `replay-names.js` 随站点生成 |
+| `scripts/build-pages.mjs` | 静态卡页 / 概念页 / sitemap / robots / 回放页与名字表 | canonical 用 `--base`；页内深链用相对路径；不自动跳转 |
+
+### 18.5 这一轮实测出来的坑
+
+1. **空转测试**：`tests/test-enhance.mjs` 与 `test-search.mjs` 的 harness 写成悬空的 `(async () => {…})()`，`t.run` 不 await，进程在第一个 await 前退出 → 常年 PASS。`tests/_env.mjs` 现在检测「harness 里有异步函数但返回值不是 Promise」并判失败；两个文件已改为 `return (async …)()` 并按新契约重写。
+2. **元素图标重复内联**：每个实例内联完整 SVG 路径（单枚 2–7 KB，角色瓦片三枚约 14 KB），一页 40 张 ≈ 560 KB HTML。改为文档内 `<symbol>` 精灵 + `<use>` 引用后，单瓦片 ≈ 1.3 KB、整页 62 KB；每个实例仍有自己的 `currentColor` 着色。
+3. **缓存图片永久透明**：卡面 CSS 曾是 `opacity:0` + 等 `load` 事件加 `.ld`；命中缓存的图片插入文档时已 `complete`，`load` 不再派发 → 卡面永远看不见。现在默认 `opacity:1`，`.ld` 只负责停掉 shimmer；另有 MutationObserver 扫描「已 complete 但还没 `.ld`」的图片。
+4. **新费用类型没译名**：`GCG_COST_DICE_SAME`（同色）/ `GCG_COST_SPECIAL_ENERGY`（夜魂值）/ `GCG_COST_SKIRK_SPECIAL_ENERGY`（蛇之狡谋）曾直接显示英文码；`diceCost` 也把特殊能量算进了骰子。两处已修（构建期 `diceCostOf` 只认 `GCG_COST_DICE_*`，运行时同口径）。
+5. **分面 / 检索不跟模式**：收藏、拥有、截至版本三条模式只在列表过滤里生效，分面计数与关键词检索仍按全库算 → chip 写 637、列表只剩 460。收口为 `browseExtraPass(x)`，三处共用。
+6. **本地偏好写而不读**：「截至版本」曾写 localStorage 却从不读回，等于死行为且会让下次打开莫名少牌；已改为不持久化（分享链接仍携带 `a=vX`）。
+7. **页签在窄屏换行**：五个页签在 390 px 下折成两行、最后一行只剩一个按钮；改为横向滚动（与资料库分区条同一模式）。
+8. **构建脚本 double-build**：`build-single` 内部会先调用 `build-app`；部署工作流直接 `npm run build:site` 即可，不再重复跑。
+
+### 18.6 验证与体积
+
+- `npm run check` 0 错误；`npm test` 20 个文件全绿（含 `test-replay`）。
+- 单文件 1.40 MB / gzip 787 KB；数据集 gzip 606.8 KB。
+- 浏览器实测：桌面 1280×720 与手机 390×844 下的卡库 / 详情 / 资料库 / 回放页布局通过；卡库首屏 40 张瓦片、HTML 62 KB、DOM 928 节点。

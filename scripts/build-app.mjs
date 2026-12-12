@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-/* 应用脚本构建：TypeScript ESM 依赖图 → 单个 IIFE 包。
+/* 应用脚本构建：TypeScript ESM 依赖图 → IIFE 包。
  *
  *   node scripts/build-app.mjs
  *
  * 产物：
- *   dist/app.js  供 deck-viewer.html 与单文件版共用
+ *   dist/app.js     供 deck-viewer.html 与单文件版共用（内含全部功能）
+ *   dist/replay.js  对局回放独立页（replay.html 用；不进单文件，见 docs/ENHANCEMENT.md）
  *
  * 为什么打成一个 IIFE 而不是多个模块：单 HTML 需要把脚本内联进 <script>，
  * 而 <script type="module"> 在 file:// 下受 CORS 限制、内联模块也无法用相对路径
@@ -20,8 +21,6 @@ import { APP_ENTRY } from "./sources.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT_DIR = path.join(ROOT, "dist");
 const CACHE_DIR = path.join(OUT_DIR, ".cache");
-const BUNDLE_OUT = path.join(CACHE_DIR, "app.bundle.js");
-const APP_OUT = path.join(OUT_DIR, "app.js");
 
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 
@@ -52,29 +51,45 @@ const fingerprint = crypto
   .update(inputs.map((p) => p + ":" + fs.statSync(p).mtimeMs).join("|") +
     "|" + SELF + ":" + fs.statSync(SELF).mtimeMs)
   .digest("hex");
-const stampPath = path.join(CACHE_DIR, "stamp");
 
-if (readIfExists(stampPath) !== fingerprint || !fs.existsSync(BUNDLE_OUT)) {
-  const result = await esbuild.build({
-    entryPoints: [path.join(ROOT, APP_ENTRY)],
-    bundle: true,
-    format: "iife",
-    /* es2019 而非 es2022：class fields / ?. / ?? 会被向下转译，老 WebView
-       （解析器不支持 es2022 语法）至少还能整包求值；运行时 API 只用了
-       flatMap 一档（Chrome 69+/Safari 12+），无需 polyfill。 */
-    target: ["es2019"],
-    charset: "utf8",
-    minify: false,
-    legalComments: "none",
-    write: false,
-    logLevel: "silent",
-  });
-  if (!result.outputFiles || !result.outputFiles[0]) throw new Error("esbuild 未产出任何文件");
-  fs.writeFileSync(BUNDLE_OUT, result.outputFiles[0].text, "utf8");
-  fs.writeFileSync(stampPath, fingerprint, "utf8");
-  console.log(`dist/app.js ${(Buffer.byteLength(result.outputFiles[0].text) / 1024).toFixed(1)} KB`);
-} else {
-  console.log(`dist/app.js 缓存命中（${(Buffer.byteLength(readIfExists(BUNDLE_OUT)) / 1024).toFixed(1)} KB）`);
+async function buildEntry({ entry, bundle, out, label }) {
+  const stampPath = path.join(CACHE_DIR, `stamp-${label}`);
+  if (readIfExists(stampPath) === fingerprint && fs.existsSync(bundle)) {
+    console.log(`dist/${path.basename(out)} 缓存命中（${(Buffer.byteLength(readIfExists(bundle)) / 1024).toFixed(1)} KB）`);
+  } else {
+    const result = await esbuild.build({
+      entryPoints: [path.join(ROOT, entry)],
+      bundle: true,
+      format: "iife",
+      /* es2019 而非 es2022：class fields / ?. / ?? 会被向下转译，老 WebView
+         （解析器不支持 es2022 语法）至少还能整包求值；运行时 API 只用了
+         flatMap 一档（Chrome 69+/Safari 12+），无需 polyfill。 */
+      target: ["es2019"],
+      charset: "utf8",
+      minify: false,
+      legalComments: "none",
+      write: false,
+      logLevel: "silent",
+    });
+    if (!result.outputFiles || !result.outputFiles[0]) throw new Error(`esbuild 未产出 ${entry}`);
+    fs.writeFileSync(bundle, result.outputFiles[0].text, "utf8");
+    fs.writeFileSync(stampPath, fingerprint, "utf8");
+    console.log(`dist/${path.basename(out)} ${(Buffer.byteLength(result.outputFiles[0].text) / 1024).toFixed(1)} KB`);
+  }
+  fs.copyFileSync(bundle, out);
 }
 
-fs.copyFileSync(BUNDLE_OUT, APP_OUT);
+await buildEntry({
+  entry: APP_ENTRY, label: "app",
+  bundle: path.join(CACHE_DIR, "app.bundle.js"),
+  out: path.join(OUT_DIR, "app.js"),
+});
+/* 对局回放是独立页（replay.html）的入口：它只依赖少量纯函数，与主应用不共享产物
+   ——单文件版因此不为回放付出体积。 */
+if (fs.existsSync(path.join(ROOT, "src/replay.ts"))) {
+  await buildEntry({
+    entry: "src/replay.ts", label: "replay",
+    bundle: path.join(CACHE_DIR, "replay.bundle.js"),
+    out: path.join(OUT_DIR, "replay.js"),
+  });
+}

@@ -1,21 +1,85 @@
 {
-  "v": 1,
-  "builtAt": "2026-11-06T15:46:01.911Z",
+  "v": 2,
+  "builtAt": "2026-12-12T18:48:05.849Z",
+  "latestVersion": "v7.2.0",
+  "betaVersion": "v7.2.54-beta",
   "stats": {
-    "total": 2739,
+    "total": 3479,
     "chars": 156,
     "cards": 1376,
-    "skills": 606,
-    "skillChar": 583,
+    "skills": 1210,
+    "skillChar": 1187,
     "skillCard": 23,
     "terms": 601,
-    "linkable": 2714,
+    "linkable": 3299,
     "withFace": 1520,
     "shadow": 17,
     "mirror": 49,
     "test": 0,
-    "refs": 8538,
-    "conceptNames": 2450,
-    "conceptEntries": 2464
-  }
+    "refs": 10205,
+    "conceptNames": 2623,
+    "conceptEntries": 2637,
+    "historyVersions": 36,
+    "rules": 11,
+    "cardBacks": 40,
+    "cardBoxes": 7,
+    "levelRewards": 10,
+    "obtain": 581,
+    "targets": 390,
+    "enemies": 136,
+    "variants": 451,
+    "squareDecks": 937,
+    "news": 78
+  },
+  "sources": [
+    {
+      "id": "piovium",
+      "name": "piovium static-data",
+      "url": "https://static-data.piovium.org/",
+      "license": "游戏数据版权归 HoYoverse；服务未声明开放许可",
+      "note": "build-time snapshot"
+    },
+    {
+      "id": "genshin-db",
+      "name": "theBowja/genshin-db",
+      "url": "https://github.com/theBowja/genshin-db",
+      "license": "MIT（仓库代码）",
+      "note": "本地 vendor，tcg* 目录"
+    },
+    {
+      "id": "nonebot-alias",
+      "name": "nonebot_plugin_7s_card_img",
+      "url": "https://github.com/piovium/nonebot_plugin_7s_card_img",
+      "license": "AGPL-3.0",
+      "note": "社区俗称/缩写"
+    },
+    {
+      "id": "hoyowiki",
+      "name": "HoYoWiki 观测枢",
+      "url": "https://wiki.hoyolab.com/genshin/",
+      "license": "内容版权归 HoYoverse",
+      "note": "构建期快照（2026-12-12）：获取方式 / 官方牌面变体 / 头像，图片由官方托管、仅展示"
+    },
+    {
+      "id": "cardsquare",
+      "name": "原神「卡牌广场」",
+      "url": "https://act.mihoyo.com/",
+      "license": "牌组由玩家分享（UGC）",
+      "note": "构建期快照（2026-12-12）：937 套结构化牌组，只反映出现频率，不含胜率"
+    },
+    {
+      "id": "kqm",
+      "name": "KQM genshin-tcg-deck-list",
+      "url": "https://github.com/KQM-git/genshin-tcg-deck-list",
+      "license": "Apache-2.0",
+      "note": "经典参考牌组（2024-03，版本停留在 3.x / 4.0）"
+    },
+    {
+      "id": "miyoushe",
+      "name": "米游社",
+      "url": "https://www.miyoushe.com/",
+      "license": "帖子版权归原作者与 HoYoverse",
+      "note": "构建期快照（2026-12-12）：只存标题 / 摘要 / 链接，正文外链原帖"
+    }
+  ]
 }

@@ -76,6 +76,16 @@ function poolEntryOf(r: GcgRecord): PoolEntry {
     /* 检索语料在构建期拼好：角色含简介与技能，卡牌含效果与特技。
        不设 desc 字段（见 types.ts PoolEntry）：语义按 kind 暗示的压平字段就是哑弹。 */
     descAll: r.searchText,
+    enemy: r.flags.enemy,
+    fx: r.fx,
+    aims: r.aims,
+    nick: r.aliases.nick,
+    targets: r.targets,
+    damage: r.damage,
+    buff: r.buff,
+    obtain: r.obtain,
+    obtainKind: r.obtainKind,
+    beta: r.flags.beta,
   };
 }
 

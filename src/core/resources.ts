@@ -22,9 +22,18 @@ export const STORAGE_KEYS = {
   fs: "gi-viewer-fs",
   favs: "gi-viewer-favs",
   recentCards: "gi-viewer-recent-cards",
+  beta: "gi-viewer-beta",
+  owned: "gi-viewer-owned",
+  matches: "gi-viewer-matches",
 } as const;
 
 export const imgFull = (id: number): string => `${API}/image/${id}`;
+/** 头像/状态图标（256×256，约 13 KB）。 */
+export const imgIcon = (id: number): string => `${API}/image/${id}?type=icon`;
+/** 卡面缩略图（80×137，约 3.8 KB）：只用于小卡位/最近查看，不进大网格。 */
+export const imgThumb = (id: number): string => `${API}/image/${id}?type=cardFace&thumbnail=true`;
+/** 数据源原始资源名（技能图标 UI_Gcg_Buff_* / Skill_* 等）。 */
+export const rawIcon = (name: string): string => `${API}/image/raw/${encodeURIComponent(name)}`;
 
 /* 统一数据集：gzip 为浏览器原生主路径（DecompressionStream 不支持 brotli），
    br 为 Brotli 归档包，json 为最终回退（构建产物见 scripts/build-dataset.mjs）。 */
@@ -49,10 +58,26 @@ export const TAG_ZH: Record<string, string | null> = {
   GCG_TAG_LEGEND: "秘传", GCG_TAG_SLOWLY: "战斗行动", GCG_TAG_CARD_BLESSING: "元素幻变",
   GCG_TAG_VEHICLE: "载具", GCG_TAG_HEXENZIRKEL: "魔女会", GCG_TAG_ADVENTURE_PLACE: "冒险场地",
   GCG_TAG_SUB_HURT: "减伤", GCG_TAG_NON_DISCOVERABLE: null,
+  /* 上游 tag 表里存在、但旧译名表漏掉的机制标签（多为内部/模式标签）。
+     可展示的给出中文；纯内部标签仍保留 null，不污染筛选。 */
+  GCG_TAG_PREPARE_SKILL: "准备技能", GCG_TAG_SHEILD: "护盾",
+  GCG_TAG_NYX_STATE: "夜魂状态", GCG_TAG_FORBIDDEN_ATTACK: "禁止攻击",
+  GCG_TAG_IMMUNE_FREEZING: "免疫冻结", GCG_TAG_IMMUNE_CONTROL: "免疫控制",
+  GCG_TAG_NOT_HENSHIN: "不可变身", GCG_TAG_DISABLE: "禁用",
+  GCG_TAG_DENDRO_PRODUCE: "草元素产物", GCG_TAG_FALL_ATTACK: "下落攻击",
+  GCG_TAG_CAMP_HILICHURL: "丘丘人", GCG_TAG_CAMP_SACREAD: "圣骸兽",
 };
+/* 伤害类型码 → 中文：元素码沿用 ELE_ZH，物理 / 穿透单独补。
+   技能摘要里曾直接显示「2 PHYSIC」这样的原始枚举（数据源用 PHYSIC 而不是物理元素码）。 */
+export const DMG_ELE_ZH: Record<string, string> = { ...ELE_ZH, PHYSIC: "物理", PIERCING: "穿透" };
+export const dmgEleZh = (code: string): string => DMG_ELE_ZH[String(code || "")] || String(code || "");
+
 export const COST_ZH: Record<string, string> = {
   CRYO: "冰", HYDRO: "水", PYRO: "火", ELECTRO: "雷", ANEMO: "风", GEO: "岩", DENDRO: "草",
   VOID: "万能", ENERGY: "充能", LEGEND: "秘传",
+  /* 新卡引入的费用类型：同色骰（两个相同元素骰）、夜魂值、蛇之狡谋。
+     没有映射时界面会直接显示 SAME / SPECIAL_ENERGY 这样的原始枚举码（实测出现过）。 */
+  SAME: "同色", SPECIAL_ENERGY: "夜魂", SKIRK_SPECIAL_ENERGY: "蛇之狡谋",
 };
 
 const NATION_ZH: Record<string, string> = {
@@ -129,21 +154,43 @@ export const ICON_FONT =
 export const ICON_AUTO =
   `<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 2.5v11A5.5 5.5 0 0 0 8 2.5Z" fill="currentColor" stroke="none"/></svg>`;
 
-/* 七元素图标由 build-icons.mjs 从官方矢量 SVG 生成，以 ESM 常量导出。 */
+/* 七元素图标由 build-icons.mjs 从官方矢量 SVG 生成，以 ESM 常量导出。
+   七个图标只以 <symbol> 的形式进文档一次（首次用到时挂到 body 末尾的隐藏 <svg> 里），
+   各处实例用 <use href="#gi-el-X"> 引用。
+   以前每个实例都内联完整路径：单枚 2–7 KB，一张角色瓦片三枚就是 14 KB——卡库一页
+   40 张要解析几百 KB 的 HTML，全是重复的同七段路径数据。换成引用后每个实例几十字节。 */
 import { ELEMENT_ICONS_SVG } from "../../gi-data/element-icons.js";
 
-const ELE_ICON_SVG: Record<string, string> = ELEMENT_ICONS_SVG || {};
-
-export const ELE_ICONS: Record<string, string> = {};
-for (const k of Object.keys(ELE_ZH)) {
-  const svg = ELE_ICON_SVG[k];
-  if (svg) ELE_ICONS[k] = svg;
+const ELE_SYMBOL = "gi-el-";
+const ELE_INNER: Record<string, string> = {};
+const ELE_VIEWBOX: Record<string, string> = {};
+export const ELE_ICONS: Record<string, string> = ELEMENT_ICONS_SVG || {};
+for (const [k, svg] of Object.entries(ELE_ICONS)) {
+  const open = /<svg\b[^>]*>/.exec(String(svg));
+  if (!open) continue;
+  const vb = /viewBox="([^"]+)"/.exec(open[0]);
+  ELE_VIEWBOX[k] = vb ? vb[1] : "0 0 24 24";
+  ELE_INNER[k] = String(svg).slice(open[0].length, String(svg).lastIndexOf("</svg>"));
 }
-
-export const eleIcon = (el: string, cls = ""): string =>
-  ELE_ICONS[el]
-    ? `<span class="eico ${cls}" style="--ec:${ELE_COLOR[el] || "var(--gold)"}">${ELE_ICONS[el]}</span>`
-    : "";
+/** 隐藏的图标精灵：七个 <symbol>（路径里的填充是 currentColor，随实例的 color 着色）。 */
+export function eleSpriteHtml(): string {
+  const body = Object.keys(ELE_INNER).map(k => `<symbol id="${ELE_SYMBOL}${k}" viewBox="${ELE_VIEWBOX[k]}">${ELE_INNER[k]}</symbol>`).join("");
+  return `<svg id="gi-ele-sprite" aria-hidden="true" focusable="false" style="position:absolute;width:0;height:0;overflow:hidden">${body}</svg>`;
+}
+let eleSpriteMounted = false;
+function ensureEleSprite(): void {
+  if (eleSpriteMounted) return;
+  eleSpriteMounted = true;
+  try {
+    const body = typeof document !== "undefined" ? document.body : null;
+    if (body && typeof (body as HTMLElement).insertAdjacentHTML === "function") (body as HTMLElement).insertAdjacentHTML("beforeend", eleSpriteHtml());
+  } catch (e) { /* 挂不上精灵（极端环境）只是图标空白，不影响其余功能 */ }
+}
+export const eleIcon = (el: string, cls = ""): string => {
+  if (!ELE_INNER[el]) return "";
+  ensureEleSprite();
+  return `<svg class="eico ${cls}" style="--ec:${ELE_COLOR[el] || "var(--gold)"}" viewBox="${ELE_VIEWBOX[el]}" aria-hidden="true" focusable="false"><use href="#${ELE_SYMBOL}${el}"></use></svg>`;
+};
 
 export const enPips = (n: number): string =>
   n > 0

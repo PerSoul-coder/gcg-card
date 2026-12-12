@@ -25,7 +25,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:app
-      - run: node scripts/build-single.mjs --out=site/index.html
+      # 部署产物 = 单页应用 + 静态卡页 / 概念页（SEO 与链接预览入口；scripts/build-pages.mjs）
+      - run: npm run build:site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

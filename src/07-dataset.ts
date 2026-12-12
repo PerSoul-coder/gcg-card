@@ -135,8 +135,24 @@ const dsSkills = (): GcgRecord[] => byKind.get("skill") || [];
 const dsStats = () => DATASET?.stats || null;
 /** 概念索引：名字 → 有序条目（收录 / 去重 / 排序已在构建期完成）。 */
 const dsTerms = (): TermGroup[] => DATASET?.terms || [];
+/* v2 扩展集合：历史、beta、规则、关键词、卡背/牌盒/等级奖励、来源清单。 */
+const dsHistory = () => DATASET?.history || null;
+const dsBeta = () => DATASET?.beta || null;
+const dsRules = () => DATASET?.rules || [];
+const dsSquare = () => DATASET?.square || null;
+const dsKqm = () => DATASET?.kqm || null;
+const dsNews = () => DATASET?.news || null;
+const dsCardBacks = () => DATASET?.cardBacks || [];
+const dsCardBoxes = () => DATASET?.cardBoxes || [];
+const dsLevelRewards = () => DATASET?.levelRewards || [];
+const dsSources = () => DATASET?.sources || [];
+const dsLatestVersion = () => DATASET?.latestVersion || "";
+const dsBetaVersion = () => DATASET?.betaVersion || null;
 
 export {
   DATASET, DATASET_READY, DATASET_ORIGIN, datasetFromHost, decodeBinaryBase64, readDatasetResponse,
   loadDataset, buildDatasetIndex, dsReady, dsByKey, dsSkills, dsStats, dsTerms,
+  dsHistory, dsBeta, dsRules, dsCardBacks, dsCardBoxes, dsLevelRewards,
+  dsSquare, dsKqm, dsNews,
+  dsSources, dsLatestVersion, dsBetaVersion,
 };

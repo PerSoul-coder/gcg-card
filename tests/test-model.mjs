@@ -95,7 +95,7 @@ return (async () => {
   /* 无牌面但状态图标可用：图标叠在卡壳上，不当作牌面 */
   const st = cardArtHtml(100, { kind: "tile" });
   assert(st.includes('data-kind="state"') && st.includes("noart-tile"), "状态牌：卡壳 + state 类型");
-  assert(st.includes("noart-disc") && st.includes("/image/100"), "状态牌：请求 128×128 状态图标");
+  assert(st.includes("noart-disc") && (st.includes("/image/100") || st.includes("/image/raw/")), "状态牌：请求 128×128 状态图标（原始 buffIcon 或状态图）");
   /* 图标的 load/error 由 document 捕获监听处理（P4 去全局化后，内联
      onload/onerror 引用的全局函数不存在，会抛 ReferenceError 兜底失效）——
      守住模板不再回到内联全局引用。 */

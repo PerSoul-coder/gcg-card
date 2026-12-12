@@ -77,8 +77,19 @@ return (async () => {
   Object.assign(browseState, { type: "", el: "", cost: "", energy: "", tag: "", ver: "" });
 
   /* ===== 4. facet 计数 ===== */
+  /* 魔物牌是角色牌形状的记录（charRecords 含它们），但类型是独立的 GCG_CARD_MONSTER */
+  const enemies = () => chars().filter(c => c.flags.enemy);
+  const heroes = () => chars().filter(c => !c.flags.enemy);
   const f0 = facetCounts();
-  assert(fcn(f0.type, "GCG_CARD_CHARACTER") === chars().length, "facet：角色牌计数 = 角色总数");
+  assert(fcn(f0.type, "GCG_CARD_CHARACTER") === heroes().length, "facet：角色牌计数 = 可构筑角色总数（不含魔物牌）");
+  assert(fcn(f0.type, "GCG_CARD_MONSTER") === enemies().length && enemies().length > 100,
+    "facet：魔物牌单列一类（" + fcn(f0.type, "GCG_CARD_MONSTER") + " = " + enemies().length + "）");
+  assert(f0.type.GCG_CARD_MONSTER.b === 0 && pool.filter(x => x.enemy).every(x => x.share == null && x.domain === "enemy"),
+    "魔物牌：整类不可构筑，卡池条目带 enemy 标记与 enemy 域");
+  assert(resultTypeLabel({ kind: "char", id: enemies()[0].key.split(":")[1] }) === "魔物牌"
+    && resultTypeLabel({ kind: "char", id: 1101 }) === "角色" && CAT_ORDER.includes("魔物牌"),
+    "检索分类：魔物牌不混进「角色」栏");
+  assert(isEnemyId(Number(enemies()[0].key.split(":")[1])) && !isEnemyId(1101), "isEnemyId 只认魔物牌");
   assert(fcn(f0.type, "GCG_CARD_EVENT") === buildEnts.filter(e => e.typeRaw === "GCG_CARD_EVENT").length, "facet：事件牌计数正确（测试卡已排除）");
   assert(fcn(f0.el, "PYRO") === pool.filter(x => x.element === "PYRO").length, "facet：火元素计数 = 全库火元素条目");
   assert(Object.values(f0.cost).reduce((a, c) => a + c.n, 0) === pool.filter(x => x.kind === "card").length, "facet：费用各档总计 = 卡牌总数（角色不计费）");
@@ -104,8 +115,8 @@ return (async () => {
   assert(chipZero.includes("<b>0</b>") && chipZero.includes("/367"), "chip：整类不可构筑时显示「0 / 367」");
   browseState.type = "GCG_CARD_CHARACTER";
   const f1 = facetCounts();
-  assert(fcn(f1.type, "GCG_CARD_CHARACTER") === chars().length, "facet：类型维度不受自身筛选影响（仍为全量计数）");
-  assert(fcn(f1.el, "PYRO") === chars().filter(c => c.stats.tagsRaw.includes("GCG_TAG_ELEMENT_PYRO")).length, "facet：类型=角色时元素维度只统计角色");
+  assert(fcn(f1.type, "GCG_CARD_CHARACTER") === heroes().length, "facet：类型维度不受自身筛选影响（仍为全量计数）");
+  assert(fcn(f1.el, "PYRO") === heroes().filter(c => c.stats.tagsRaw.includes("GCG_TAG_ELEMENT_PYRO")).length, "facet：类型=角色时元素维度只统计角色（不含魔物牌）");
   Object.assign(browseState, { type: "", el: "", cost: "", energy: "", tag: "", ver: "" });
 
   /* ===== 5. 排序 ===== */
@@ -326,10 +337,12 @@ return (async () => {
   assert(Object.keys(ELE_ICONS).length === 7, "元素图标：官方矢量 7 个全部注册");
   for (const el of Object.keys(ELE_ZH)) {
     const ico = eleIcon(el);
-    assert(/<svg[^>]*viewBox=/.test(ico) && ico.includes("currentColor"), "元素图标：" + el + " 渲染为矢量 SVG");
+    assert(/<svg[^>]*viewBox=/.test(ico) && ico.includes('<use href="#gi-el-' + el + '"></use>') && ico.length < 200, "元素图标：" + el + " 渲染为引用精灵的矢量 SVG（不内联路径）");
   }
   assert(eleIcon("PYRO").includes("--ec:var(--pyro)"), "元素图标：按元素色着色（火 → --pyro）");
-  assert(String($("view-browse").innerHTML).includes("ele-svg"), "卡库视图：元素 chip 使用官方矢量图标");
+  const sprite = eleSpriteHtml();
+  assert((sprite.match(/<symbol id="gi-el-/g) || []).length === 7 && sprite.includes('fill="currentColor"'), "元素图标精灵：七个 symbol、填充随 currentColor");
+  assert(String($("view-browse").innerHTML).includes('<use href="#gi-el-'), "卡库视图：元素 chip 使用官方矢量图标（引用精灵）");
   setBrowseExpanded(false);
   assert(scopeRow().includes(String(searchCorpus().length)), "检索范围行：牌库规模动态化");
   assert(scopeRow().includes('data-scope="desc"'), "检索范围行：含描述开关（可关闭提速）");
@@ -507,15 +520,32 @@ return (async () => {
 
   /* ===== 20. 牌组备份与恢复（自描述格式 + 非破坏性合并） ===== */
   const bak = exportDecksBackup();
-  assert(bak.format === "gi-decks-backup" && bak.version === 1 && Array.isArray(bak.decks) && Array.isArray(bak.favs),
-    "备份：自描述格式（format/version/decks/favs）");
-  const modified = JSON.parse(JSON.stringify(bak));
+  assert(bak.format === "gi-decks-backup" && bak.version === 2 && Array.isArray(bak.decks) && Array.isArray(bak.favs)
+    && Array.isArray(bak.owned) && Array.isArray(bak.matches),
+    "备份：自描述格式（format/version/decks/favs/owned/matches）");
+  /* 拥有标记与对局记录随备份走：恢复时并入（同一时间戳的对局视为同一条） */
+  const ownBefore = owned.size;
+  addOwned([1101, 1102]);
+  const m = addMatch({ chars: [1101, 1102, 1103], opp: [1201, 1202, 1301], first: true, win: true, note: "先手速攻" });
+  assert(!!m && matches.length >= 1, "对局记录：新增一条");
+  assert(!addMatch({ chars: [], opp: [], win: true }) && !addMatch({ chars: [1101], opp: [] }), "对局记录：缺角色或胜负的条目被拒绝");
+  const st0 = matchStats();
+  assert(st0.n === matches.length && st0.first.n + st0.second.n === st0.n, "对局统计：先后手拆分之和 = 总局数");
+  assert(st0.vsChar.some(x => x.id === 1201 && x.n >= 1 && x.wins >= 1), "对局统计：按对手角色计到它的每名角色上");
+  assert(rateText({ n: 3, wins: 2, rate: 66.7 }) === "66.7%（3 局）", "对局统计：胜率永远带样本量");
+  const modified = JSON.parse(JSON.stringify(exportDecksBackup()));
+  removeOwned([1101, 1102]); removeMatch(m.at);
   modified.decks[0].note = "恢复过来的备注";
   modified.decks[0].updatedAt = (modified.decks[0].updatedAt || 0) + 9999;
   modified.decks.push({ id: 987654321, name: "恢复新增", chars: [1101, 1102, 1103], cards: [[1104, 2]] }, "junk");
   modified.favs = [1101];
   const stat = mergeDecksBackup(modified);
   assert(stat.updated === 1 && stat.added === 1 && stat.invalid === 1, "恢复：新者胜更新 + 新增 + 无效跳过");
+  assert(stat.ownedAdded === 2 && isOwned(1101) && isOwned(1102) && stat.matchesAdded === 1 && matches.some(x => x.note === "先手速攻"),
+    "恢复：拥有标记与对局记录并入");
+  assert(mergeDecksBackup({ ...modified, owned: [1101], matches: [{ chars: "bad" }] }).ownedAdded === 0, "恢复：重复 / 不合规的拥有与对局条目跳过");
+  removeOwned([1101, 1102]); clearMatches(); while (owned.size > ownBefore) removeOwned([...owned].slice(ownBefore));
+  assert(owned.size === ownBefore && matches.length === 0, "恢复测试收尾：拥有与对局记录复原");
   assert(decks.some(d => d.id === 987654321) && activeDeck()?.note === "恢复过来的备注", "恢复：新牌组入库、活动牌组按 updatedAt 更新");
   assert(isFav(1101), "恢复：收藏并入（只收池内 id）");
   assert(mergeDecksBackup(bak).kept >= 1, "恢复：旧备份回放时保留现状（不回滚新数据）");

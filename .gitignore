@@ -15,3 +15,6 @@ publish/
 .wbapp_*.genie
 archive/
 vendor/genius-invokation/
+
+# 外部数据的原始响应缓存（快照脚本可重新抓取，不入库）
+gi-data/_cache/

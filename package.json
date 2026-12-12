@@ -7,9 +7,17 @@
   "scripts": {
     "check": "tsc --noEmit",
     "build:dataset": "node scripts/build-dataset.mjs",
+    "build:history": "node scripts/build-history.mjs --fetch",
+    "build:beta": "node scripts/build-beta.mjs --fetch",
     "build:assets": "node scripts/build-concepts.mjs && node scripts/build-icons.mjs",
     "build:app": "node scripts/build-app.mjs",
+    "build:pages": "node scripts/build-pages.mjs --out=site",
+    "build:site": "node scripts/build-single.mjs --out=site/index.html && node scripts/build-pages.mjs --out=site --base=https://persoul-coder.github.io/gcg-card/",
     "build": "npm run build:app && node scripts/build-single.mjs",
+    "snapshot:cardsquare": "node scripts/snapshot-cardsquare.mjs",
+    "snapshot:kqm": "node scripts/snapshot-kqm.mjs",
+    "snapshot:hoyowiki": "node scripts/snapshot-hoyowiki.mjs",
+    "snapshot:news": "node scripts/snapshot-news.mjs",
     "test": "node tests/run-all.mjs"
   },
   "devDependencies": {

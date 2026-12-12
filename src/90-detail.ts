@@ -13,18 +13,23 @@ import { pushRecentCard, refreshRecentStrip } from "./46-recent";
 import { exportActionOf } from "./95-export";
 import { termEntries } from "./40-concepts";
 import { state } from "./data/state";
-import type { GcgRecord, OverlayEntry } from "./types";
-import { recordOfId, nameOfId, isCharId, isShadowId, cardRecords, keyIdOf } from "./data/records";
-import { ELE_ZH, ELE_COLOR, tagZh, eleIcon, enPips, imgFull, ICON_X, ICON_SWAP, ICON_STAR, ICON_LINK, ICON_IMG } from "./core/resources";
+import type { CostEntry, GcgRecord, OverlayEntry } from "./types";
+import { recordOfId, nameOfId, isCharId, isEnemyId, isShadowId, cardRecords, keyIdOf } from "./data/records";
+import { isOwned, toggleOwned } from "./data/ownership";
+import { popularityOf, squareMeta } from "./data/community";
+import { similarCards } from "./88-compare";
+import { ELE_ZH, ELE_COLOR, tagZh, eleIcon, enPips, imgFull, rawIcon, ICON_X, ICON_SWAP, ICON_STAR, ICON_LINK, ICON_IMG } from "./core/resources";
+import { CHANGE_KIND_ZH, FIELD_ZH, balanceChangesOf, historyVersions, isKnownVersion, recordAt, versionCmp } from "./data/history";
 import { esc, toast, copyText } from "./core/dom";
 import { registerLayer, syncScrollLock, setModalLayer } from "./core/layers";
 import { animateExit } from "./core/motion";
 import { overlayHashOf, overlayHashParse, overlayHashPush, overlayHashReplace, overlayHashBack, overlayHashCloseAll, overlayHashPop, overlayHashAdopt, overlayPushDepth, overlayHashClear } from "./core/history";
 import { cardArtHtml, artFallback, artIconFail, artIconReady } from "./data/model";
 import { dataOrigins } from "./20-data";
-import { costHtml } from "./30-deps";
+import { dsLatestVersion, dsSources, dsStats } from "./07-dataset";
+import { costHtml, costText } from "./30-deps";
 import { linkify } from "./40-concepts";
-import { pool, poolStats, isFav, toggleFav } from "./45-pool";
+import { isFav, toggleFav } from "./45-pool";
 import { isHoverCapable } from "./core/gesture";
 import { skillsHtml, skillsHtmlCard, equipSkillsHtml } from "./47-skills";
 import { termHtml } from "./50-backlinks";
@@ -198,17 +203,39 @@ function renderOverlay(resetScroll = false) {
 }
 /* 打开详情：弹层已开（反链 / 关联 / 术语身份跳转）→ 压栈，返回可回上一张；
    未开 → 重置栈。同 id 连续点击不重复压栈。 */
+/* 详情层的地址：带上时间机器的版本（#card=ID@vX）。asOf 只属于详情层，
+   且只在「当前确实停在某个历史版本」时出现。 */
+const hashOf = (v): string | null =>
+  overlayHashOf(v && v.kind === "detail" ? { ...v, asOf: state.asOfVersion || undefined } : v);
 function showDetail(id: number, ids?: number[], fromHistory = false) {
   id = Number(id);
   const top = topView();
-  if (overlayOpen() && top && top.kind === "detail" && top.id === id) return;
+  if (overlayOpen() && top && top.kind === "detail" && top.id === id && !state.asOfVersion) return;
   if (!overlayOpen()) state.overlayStack = [];
+  state.asOfVersion = "";   /* 新打开一张卡默认最新；版本选择器只在当前详情内生效 */
   state.overlayStack.push(detailView(id, ids || pagerContextFor(id)));
   const nt = topView();
-  const h = overlayHashOf(nt);
+  const h = hashOf(nt);
   if (!fromHistory && h) { overlayHashPush(h); nt!.hpushed = true; }   /* 写入历史：后退键逐层回退 */
   renderOverlay();
   pushRecentCard(id); refreshRecentStrip();   /* 最近查看：低摩擦记忆条（46-recent） */
+}
+/** 打开详情并直接落到某个历史版本（#card=ID@vX 深链、卡库「截至版本」进入详情）。
+ *  fromHistory 与 showDetail 同义：这条 hash 已在浏览器历史里时不再推一条。 */
+export function showDetailAt(id: number, ids?: number[], ver = "", fromHistory = false): void {
+  showDetail(id, ids, fromHistory);
+  setDetailAsOf(ver);
+}
+/** 把当前详情切到某个历史版本（空串 / 未知版本 = 最新），并原地同步地址栏（不加历史条目）。 */
+export function setDetailAsOf(ver: string): void {
+  const top = topView();
+  if (!top || top.kind !== "detail") return;
+  const next = ver && isKnownVersion(ver) ? ver : "";
+  if (next === state.asOfVersion) return;
+  state.asOfVersion = next;
+  renderOverlay();
+  const h = hashOf(topView());
+  if (h) overlayHashReplace(h);
 }
 function overlayBack() {
   const top = topView();
@@ -256,13 +283,23 @@ function syncOverlayToHash(targetDepth: number, want) {
     if (entryDepth() > 0) { state.overlayStack.pop(); continue; }
     break;
   }
-  /* 前进重开：目标深度还没到，按 hash 补上缺的那层（不写历史，但认领该条目） */
+  /* 前进重开：目标深度还没到，按 hash 补上缺的那层（不写历史，但认领该条目）；
+     hash 带版本号时（#card=ID@vX）详情直接落到那一版 */
   if (want && entryDepth() < targetDepth) {
-    if (want.kind === "detail") { if (recordOfId(want.id)) { state.overlayStack.push(detailView(want.id)); topView()!.hpushed = true; overlayHashAdopt(); } }
+    if (want.kind === "detail") {
+      if (recordOfId(want.id)) {
+        state.asOfVersion = want.asOf || "";
+        state.overlayStack.push(detailView(want.id)); topView()!.hpushed = true; overlayHashAdopt();
+      }
+    }
     else if (want.kind === "term") { if (termEntries(want.name).length) { state.overlayStack.push({ kind: "term", name: want.name }); topView()!.hpushed = true; overlayHashAdopt(); } }
     else if (want.kind === "skill" && skillOf(want.key)) { state.overlayStack.push({ kind: "skill", key: want.key }); topView()!.hpushed = true; overlayHashAdopt(); }
   }
   renderedView = null;
+  /* 回退到已存在的详情层时，版本跟着 hash 走：上一张卡停在 v5.4.0，退回的这一张
+     hash 里没有 @，就该显示最新——否则地址栏与屏幕上的文本对不上 */
+  const now = topView();
+  if (want && want.kind === "detail" && now && now.kind === "detail" && now.id === want.id) state.asOfVersion = want.asOf || "";
   renderOverlay();
 }
 /* 登记为最顶层（z-index 50）。Esc 走 overlayBack 逐层退回，栈空时它自己关闭弹层。 */
@@ -274,8 +311,9 @@ function modalStep(d) {
   const n = (top.idx || 0) + d;
   if (n < 0 || n >= top.ids!.length) return;
   top.id = top.ids![n]; top.idx = n;
+  state.asOfVersion = "";   /* 翻到另一张卡：版本选择回到最新（旧版本的卡面没有翻页语义） */
   renderOverlay(true);
-  { const h = overlayHashOf(top); if (h) overlayHashReplace(h); }   /* 翻页原地换 hash，不加历史 */
+  { const h = hashOf(top); if (h) overlayHashReplace(h); }   /* 翻页原地换 hash，不加历史 */
   /* 方向感：内容沿翻页方向滑入（动画挂在 #detail 容器上，不与面板入场动画叠加） */
   const box = $("detail");
   if (box && box.classList) {
@@ -311,9 +349,124 @@ function pagerHtml(v: Extract<OverlayEntry, { kind: "detail" }>): string {
       <button title="下一张 (→)" ${v.idx >= v.ids.length - 1 ? "disabled" : ""} data-act="step" data-d="1">›</button>
     </span>`;
 }
+/* ---------- v2 详情辅助：获取方式 / 目标 / 状态 / 调整历史 ---------- */
+const TARGET_TYPE_ZH: Record<string, string> = {
+  GCG_CARD_CHARACTER: "角色", GCG_CARD_SUMMON: "召唤物", GCG_CARD_ASSIST: "支援牌",
+};
+const BUFF_KIND_ZH = (v: string): string => {
+  const s = String(v || "");
+  if (s.includes("NEGATIVE")) return "负面";
+  if (s.includes("POSITIVE")) return "正面";
+  const el = s.replace("GCG_STATE_BUFF_", "");
+  return ELE_ZH[el] || s.replace(/^GCG_(STATE_)?BUFF_/, "");
+};
+const HINT_ZH = (v: string): string => {
+  const s = String(v || "");
+  const el = s.replace("GCG_HINT_", "");
+  return ELE_ZH[el] || (el === "HEAL" ? "治疗" : el === "VOID" ? "万能" : el === "SPECIAL" ? "特殊" : s);
+};
+const targetTextOf = (r: GcgRecord): string =>
+  (r.targets || []).map(t => t.hint || TARGET_TYPE_ZH[t.type] || t.type).filter(Boolean).join(" / ");
+const obtainHtml = (r: GcgRecord): string => {
+  if (!r.obtain || !r.obtain.length) return "";
+  return `<div class="drel d obtain"><b>获取方式</b>${r.obtainKind ? `<span class="rpill">${esc(r.obtainKind)}</span>` : ""}<span class="rtxt">${r.obtain.map(esc).join("；")}</span></div>`;
+};
+const targetsHtml = (r: GcgRecord): string => {
+  const t = targetTextOf(r);
+  return t ? `<div class="drel"><b>目标</b><span class="rtxt">${esc(t)}</span></div>` : "";
+};
+const buffHtml = (r: GcgRecord): string => {
+  const b = r.buff;
+  if (!b) return "";
+  const parts: string[] = [];
+  if (b.category) parts.push(b.category);
+  if (b.type) parts.push(BUFF_KIND_ZH(b.type));
+  if (b.hint) parts.push("反应提示：" + HINT_ZH(b.hint));
+  if (b.persist) parts.push("持续效果：" + String(b.persist).replace(/^GCG_PERSIST_EFFECT_/, "").replace(/_/g, " "));
+  if (b.tokenName) parts.push("计数：" + b.tokenName);
+  if (b.counting) parts.push("计数类型：" + b.counting);
+  if (!parts.length && !b.icon) return "";
+  const ico = b.icon ? `<img class="buff-ico" src="${rawIcon(b.icon)}" alt="" loading="lazy" decoding="async">` : "";
+  return `<div class="drel dbuff">${ico}<b>状态</b><span class="rtxt">${esc(parts.join(" · ") || "—")}</span></div>`;
+};
+function changeValue(field: string, value: unknown): string {
+  if (value == null || value === "") return "—";
+  if (field === "playCost") return costText(Array.isArray(value) ? value as CostEntry[] : []) || "无费用";
+  if (field === "tags") {
+    const raw = Array.isArray(value) ? value : [];
+    return raw.map(t => tagZh(t)).filter(Boolean).join(" / ") || "—";
+  }
+  return String(value);
+}
+function historyHtml(r: GcgRecord): string {
+  const list = balanceChangesOf(r.key);
+  if (!list.length) return "";
+  const sorted = [...list].sort((a, b) => versionCmp(b.v, a.v));
+  const shown = sorted.slice(0, 12);
+  const rows = shown.map(c => {
+    const fields = Object.entries(c.fields || {})
+      .filter(([f]) => f !== "rawDescription")
+      .map(([f, pair]) =>
+        `<div class="hist-line"><span class="hist-field">${esc(FIELD_ZH[f] || f)}</span><span class="hist-old">${esc(changeValue(f, pair?.[0]))}</span><span class="hist-arrow">→</span><span class="hist-new">${esc(changeValue(f, pair?.[1]))}</span></div>`).join("");
+    const skills = (c.skills || []).map(s => {
+      if ("added" in s) return `<div class="hist-line dim">新增技能 #${esc(String(s.id))}</div>`;
+      if ("removed" in s) return `<div class="hist-line dim">移除技能 #${esc(String(s.id))}</div>`;
+      const rows2 = Object.entries(s.changed || {}).filter(([f]) => f !== "description").map(([f, pair]) =>
+        `<div class="hist-line"><span class="hist-field">技能·${esc(FIELD_ZH[f] || f)}</span><span class="hist-old">${esc(changeValue(f, pair?.[0]))}</span><span class="hist-arrow">→</span><span class="hist-new">${esc(changeValue(f, pair?.[1]))}</span></div>`).join("");
+      return rows2;
+    }).join("");
+    return `<div class="hist-item"><div class="hist-top"><span class="hist-v">${esc(c.v)}</span><span class="hist-kind ${esc(c.kind)}">${esc(CHANGE_KIND_ZH[c.kind] || c.kind)}</span></div>${fields}${skills}</div>`;
+  }).join("");
+  const more = sorted.length > shown.length ? `<div class="dnote">还有 ${sorted.length - shown.length} 条更早记录…</div>` : "";
+  return `<div class="sk-sec">调整历史 <small>${list.length}</small></div><div class="hist">${rows}${more}</div>`;
+}
+function textSection(title: string, text: string): string {
+  if (!text) return "";
+  return `<div class="sk-sec">${esc(title)}</div><div class="dtext">${linkify(esc(text.trim()))}</div>`;
+}
+function versionPickerHtml(): string {
+  const versions = historyVersions();
+  if (!versions.length) return "";
+  const cur = state.asOfVersion || "";
+  /* 倒序（最新在前）：最常看的是「最新」与最近几个版本 */
+  const opts = ["", ...versions.slice().reverse()].map(v =>
+    `<option value="${esc(v)}"${cur === v ? " selected" : ""}>${v ? esc(v) : "最新"}</option>`).join("");
+  return `<span class="verpick" title="时间机器：按历史版本查看这张牌（稀有度/卡面/技能分节仍取最新；地址栏随之变为可分享的版本链接）"><span>版本</span><select data-hist-ver>${opts}</select></span>`;
+}
+/* 官方牌面变体（影幻 / 璀璨 / 地区别名）：图片在官方图床、单张几百 KB，
+   所以折叠成按需加载——展开才生成 <img>，没展开的详情页一个字节都不下。 */
+function variantsHtml(r: GcgRecord | null): string {
+  const vs = (r && r.art.variants) || [];
+  if (!vs.length) return "";
+  return `<details class="var-sec" data-variants><summary>官方牌面变体 <small>${vs.length} 张 · ${vs.map(x => esc(x.label)).join(" / ")}</small></summary>
+    <div class="variants">${vs.map(x => `<button class="variant" data-lburl="${esc(x.url)}" data-thumb="${esc(x.url)}" title="查看大图：${esc(x.label)}"><span>${esc(x.label)}</span></button>`).join("")}</div>
+    <div class="dnote">来自官方观测枢，由官方图床托管（需联网）；仅展示，不进分享图导出。</div></details>`;
+}
+/* 样本热度：官方卡牌广场快照里的出现率。永远带样本量与快照日期，文案固定写「非胜率」。 */
+function popHtml(id: number): string {
+  const m = squareMeta();
+  if (!m) return "";
+  const p = popularityOf(id);
+  const pct = p ? p.pct : 0;
+  const bar = `<span class="popbar" aria-hidden="true"><i style="width:${Math.min(100, pct * 2).toFixed(1)}%"></i></span>`;
+  return `<div class="drel dpop"><b>样本热度</b><span class="rtxt">${bar}${p ? `<b>${pct}%</b>　${m.n} 套里有 ${p.decks} 套带它` : "快照里的牌组都没有带它"}</span>
+    <button class="blchip" data-kb="decks" data-kbcard="${id}" title="到资料库看用了它的牌组">看牌组 ↗</button>
+    <small class="dnote">官方卡牌广场快照 ${esc(m.at)} · ${m.n} 套；只反映出现频率，不是胜率。</small></div>`;
+}
+/* 相似卡牌：同类同费 + 效果相近（伤害类型 / 治疗 / 护盾），与对比面板的替换建议同一算法 */
+function similarHtml(id: number): string {
+  const list = similarCards(id, 6);
+  if (!list.length) return "";
+  return `<div class="drel dsim"><b>相似卡牌</b><span class="blchips">${list.map(s => `<button class="blchip" data-goto="${s.id}" title="${esc(s.why)}">${esc(s.name)}</button>`).join("")}</span></div>`;
+}
 function renderDetailView(v) {
   const id = v.id;
-  const rec = recordOfId(id);
+  const rawRec = recordOfId(id);
+  const rec = state.asOfVersion ? recordAt(rawRec, state.asOfVersion) : rawRec;
+  if (state.asOfVersion && rawRec && !rec) {
+    $("detail").innerHTML = `${navBar(versionPickerHtml())}<div class="dinfo"><h2>该版本不存在这张牌</h2><div class="dnote">${esc(rawRec.name)} 在 ${esc(state.asOfVersion)} 尚未加入，或已被移除。</div></div>`;
+    return;
+  }
   const c = rec && rec.kind === "char" ? rec : null;
   const e = rec && rec.kind === "card" ? rec : null;
   /* 只有带分享码 id 的条目能进牌组：对局实体（状态/召唤物/附加状态）与历史变体
@@ -328,18 +481,35 @@ function renderDetailView(v) {
   /* 已选 2 张及以上时，详情里就能直接打开对比面板；返回仍回到这张卡 */
   const cmpOpenBtn = compareState.ids.length >= 2
     ? `<button class="lbtn" data-cmpopen="1" title="打开卡牌对比面板">${ICON_SWAP} ${compareState.ids.length}</button>` : "";
-  const nav = navBar(`${pagerHtml(v)}${joinBtn}${cmpBtn}${cmpOpenBtn}<button class="lbtn${isFav(v.id) ? " on" : ""}" data-fav="${v.id}" aria-pressed="${isFav(v.id)}" title="${isFav(v.id) ? "取消收藏" : "收藏"}">${ICON_STAR} ${isFav(v.id) ? "已收藏" : "收藏"}</button><button class="lbtn" title="单卡分享图 · 下载（PNG）" data-act="cardPng">${ICON_IMG}</button><button class="lbtn" title="复制该卡链接" data-act="copyLink">${ICON_LINK}</button>`);
+  const asOfNote = state.asOfVersion
+    ? `<div class="dnote">时间机器：卡牌文本/费用按 ${esc(state.asOfVersion)} 重建；技能分节与卡面仍取最新数据。地址栏已是该版本的链接，可直接分享。</div>`
+    : "";
+  /* 「拥有」标记：只有能进牌组的牌才有「游戏里拿没拿到」的意义（对局实体 / 魔物牌不给） */
+  const has = isOwned(v.id);
+  const ownBtn = joinable
+    ? `<button class="lbtn own${has ? " on" : ""}" data-act="own" aria-pressed="${has}" title="${has ? "取消「已拥有」标记" : "标记为游戏里已拥有——牌组医生据此列出缺卡清单与获取方式"}">${has ? "✓ 已拥有" : "拥有"}</button>` : "";
+  /* PvE 魔物牌：角色形状，但没有牌面图——用官方头像；不可加入牌组 */
+  const enemy = !!rawRec?.flags.enemy;
+  const faceless = rawRec && !rawRec.art.hasFace && !!rawRec.art.official;
+  const artAttrs = faceless ? ` data-lb="${id}" data-lburl="${esc(rawRec.art.official as string)}"` : ` data-lb="${id}"`;
+  const nav = navBar(`${pagerHtml(v)}${versionPickerHtml()}${joinBtn}${cmpBtn}${cmpOpenBtn}<button class="lbtn${isFav(v.id) ? " on" : ""}" data-fav="${v.id}" aria-pressed="${isFav(v.id)}" title="${isFav(v.id) ? "取消收藏" : "收藏"}">${ICON_STAR} ${isFav(v.id) ? "已收藏" : "收藏"}</button>${ownBtn}<button class="lbtn" title="单卡分享图 · 下载（PNG）" data-act="cardPng">${ICON_IMG}</button><button class="lbtn" title="复制该卡链接" data-act="copyLink">${ICON_LINK}</button>`);
+  const enemyNote = enemy
+    ? `<div class="dnote enemy">PvE 魔物牌：酒馆挑战 / 邀约对局里的对手，不可加入牌组；技能与数值供备战参考。
+       ${rawRec?.rel.links?.length ? `相关魔物：${rawRec.rel.links.map(l => `<button class="blchip" data-goto="${l}">${esc(nameOfId(l))}</button>`).join("")}` : ""}</div>` : "";
   let html;
   if (c) {
     const el = c.stats.element;
     const tags = c.stats.tagsRaw.filter(t => !t.startsWith("GCG_TAG_ELEMENT")).map(tagZh).filter(Boolean);
-    html = `${nav}<div class="dimg" data-lb="${id}" title="点击查看大图">${cardArtHtml(id, { kind: "detail", alt: c.name })}</div>
-      <div class="dinfo"><h2>${esc(c.name)}</h2>
-      <div class="meta">${el ? `<span class="tagpill">${eleIcon(el)}${esc(ELE_ZH[el] || el)}</span>` : ""}${tags.map(t => `<span class="tagpill">${esc(t)}</span>`).join("")}<span class="tagpill">生命 ${c.stats.hp}</span><span class="tagpill">充能上限 ${enPips(c.stats.maxEnergy || 0)}</span><span class="tagpill">${esc(c.version || "")}</span></div>
+    const subs = (c.subElements || []).map(s => `<span class="tagpill">${eleIcon(s)}${esc(ELE_ZH[s] || s)}</span>`).join("");
+    html = `${nav}<div class="dimg"${artAttrs} title="点击查看大图">${cardArtHtml(id, { kind: "detail", alt: c.name })}</div>
+      <div class="dinfo"><h2>${esc(c.name)}</h2>${c.storyTitle ? `<div class="dsub">${esc(c.storyTitle)}</div>` : ""}
+      <div class="meta">${el ? `<span class="tagpill">${eleIcon(el)}${esc(ELE_ZH[el] || el)}</span>` : ""}${subs}${tags.map(t => `<span class="tagpill">${esc(t)}</span>`).join("")}<span class="tagpill">生命 ${c.stats.hp}</span><span class="tagpill">充能上限 ${enPips(c.stats.maxEnergy || 0)}</span><span class="tagpill">${esc(c.version || "")}</span>${state.asOfVersion ? `<span class="tagpill asof">按 ${esc(state.asOfVersion)}</span>` : ""}</div>
+      ${enemyNote}${obtainHtml(c)}${variantsHtml(rawRec)}${popHtml(v.id)}${asOfNote}
       ${c.desc.story ? `<div class="dtext dstory">${esc(c.desc.story)}</div>` : ""}
       ${skillsHtml(id)}
       ${equipSkillsHtml(id)}
-      ${charTalentChips(id)}${backlinkHtml(c.name, id)}</div>`;
+      ${historyHtml(c)}
+      ${charTalentChips(id)}${backlinkHtml(c.name, id)}${similarHtml(v.id)}</div>`;
   } else if (e) {
     const tags = e.stats.tags;
     const dreqs = e.reqs.deck;
@@ -361,23 +531,30 @@ function renderDetailView(v) {
     </div>` : "";
     const relChip = e.rel.relatedCharacterId != null
       ? `<div class="drel"><b>关联角色</b><span class="blchips"><button class="blchip" data-goto="${e.rel.relatedCharacterId}">${eEl ? eleIcon(eEl) : ""}${esc(nameOfId(e.rel.relatedCharacterId))}</button></span></div>` : "";
-    html = `${nav}<div class="dimg" data-lb="${id}" title="点击查看大图">${cardArtHtml(id, { kind: "detail", alt: e.name })}</div>
-      <div class="dinfo"><h2>${esc(e.name)}</h2>
-      <div class="meta"><span class="tagpill">${esc(e.typeZh)}</span>${eEl ? `<span class="tagpill">${eleIcon(eEl)}${esc(ELE_ZH[eEl] || eEl)}</span>` : ""}${costHtml(e.stats.cost)}${tags.map(t => `<span class="tagpill">${esc(t)}</span>`).join("")}${e.rel.relatedCharacterId ? `<span class="tagpill">关联：${esc(nameOfId(e.rel.relatedCharacterId))}</span>` : ""}<span class="tagpill">${esc(e.version || "")}</span></div>
+    html = `${nav}<div class="dimg"${artAttrs} title="点击查看大图">${cardArtHtml(id, { kind: "detail", alt: e.name })}</div>
+      <div class="dinfo"><h2>${esc(e.name)}</h2>${e.storyTitle ? `<div class="dsub">${esc(e.storyTitle)}</div>` : ""}
+      <div class="meta"><span class="tagpill">${esc(e.typeZh)}</span>${eEl ? `<span class="tagpill">${eleIcon(eEl)}${esc(ELE_ZH[eEl] || eEl)}</span>` : ""}${costHtml(e.stats.cost)}${tags.map(t => `<span class="tagpill">${esc(t)}</span>`).join("")}${e.rel.relatedCharacterId ? `<span class="tagpill">关联：${esc(nameOfId(e.rel.relatedCharacterId))}</span>` : ""}<span class="tagpill">${esc(e.version || "")}</span>${state.asOfVersion ? `<span class="tagpill asof">按 ${esc(state.asOfVersion)}</span>` : ""}</div>
+      ${obtainHtml(e)}${targetsHtml(e)}${buffHtml(e)}${variantsHtml(rawRec)}${popHtml(v.id)}${asOfNote}
       ${e.desc.story ? `<div class="dtext dstory">${esc(e.desc.story)}</div>` : ""}
       ${e.domain === "field" ? `<div class="dnote">对局实体：由技能或卡牌效果在对局中生成，不可加入牌组。</div>` : ""}
+      ${e.remainAfterDie ? `<div class="dnote">角色倒下后仍保留。</div>` : ""}
       ${reqBlock}
-      <div class="dtext">${linkify(esc(e.desc.effect.trim()))}</div>
+      ${textSection("打出时", e.desc.play || "")}
+      ${textSection(e.desc.play ? "在场时 / 持续效果" : "效果", e.desc.effect)}
+      ${textSection("动态效果", e.desc.dynamic || "")}
       ${skillsHtmlCard(id)}
-      ${relChip}${e.rel.relatedCharacterId != null ? charTalentChips(e.rel.relatedCharacterId, id, true) : ""}${backlinkHtml(e.name, id)}</div>`;
+      ${historyHtml(e)}
+      ${relChip}${e.rel.relatedCharacterId != null ? charTalentChips(e.rel.relatedCharacterId, id, true) : ""}${backlinkHtml(e.name, id)}${similarHtml(v.id)}</div>`;
   } else html = nav;
   $("detail").innerHTML = html;
 }
 function copyCardLink(): void {
   const top = topView();
   if (!top || top.kind !== "detail") return;
-  copyText(location.href.split("#")[0] + "#card=" + top.id)
-    .then(() => toast("链接已复制（打开即显示该卡详情）"), () => toast("复制失败", true));
+  /* 停在历史版本时链接带上 @v：收到链接的人看到的也是那一版的文本 */
+  const link = location.href.split("#")[0] + "#card=" + top.id + (state.asOfVersion ? "@" + state.asOfVersion : "");
+  copyText(link)
+    .then(() => toast(state.asOfVersion ? `链接已复制（${state.asOfVersion} 版本的该卡）` : "链接已复制（打开即显示该卡详情）"), () => toast("复制失败", true));
 };
 function draftToggleModal(): void {
   const top = topView();
@@ -403,9 +580,25 @@ function draftRemoveFromDetail(): void {
    以前是 onclick="fn()" 配 window.fn——模板字符串能调到任何东西，
    等于把模块边界又打开了一次，重构时也没法靠类型发现遗漏。
    详情页的收藏钮也在这里就近分发（卡库瓦片的星标在 85-views 自己的委托里处理）。 */
+$("detail").addEventListener("change", ev => {
+  const sel = (ev.target as HTMLElement).closest("[data-hist-ver]") as HTMLSelectElement | null;
+  if (!sel) return;
+  setDetailAsOf(sel.value || "");
+});
+/* 官方牌面变体：<details> 展开时才生成 <img>（toggle 不冒泡，捕获阶段接） */
+$("detail").addEventListener("toggle", ev => {
+  const d = ev.target as HTMLDetailsElement | null;
+  if (!d || !d.open || !d.querySelectorAll || !d.hasAttribute || !d.hasAttribute("data-variants")) return;
+  d.querySelectorAll(".variant[data-thumb]").forEach(b => {
+    if (b.querySelector("img")) return;
+    b.insertAdjacentHTML("afterbegin", `<img src="${esc(b.dataset.thumb || "")}" alt="" loading="lazy" decoding="async" width="84" height="144">`);
+  });
+}, true);
 $("detail").addEventListener("click", ev => {
   const lb = (ev.target as HTMLElement).closest("[data-lb]") as HTMLElement | null;
-  if (lb) { showLightbox(Number(lb.dataset.lb)); return; }
+  if (lb) { showLightbox(Number(lb.dataset.lb), lb.dataset.lburl); return; }
+  const lbu = (ev.target as HTMLElement).closest("[data-lburl]") as HTMLElement | null;
+  if (lbu) { showLightbox(0, lbu.dataset.lburl); return; }
   const favB = (ev.target as HTMLElement).closest("[data-fav]") as HTMLElement | null;
   if (favB) {
     const on = toggleFav(Number(favB.dataset.fav));
@@ -425,6 +618,13 @@ $("detail").addEventListener("click", ev => {
     case "cardPng": { const act = exportActionOf("cardpng"); if (act) act.run(); break; }
     case "draftToggle": draftToggleModal(); break;
     case "draftRemove": draftRemoveFromDetail(); break;
+    case "own": {
+      const tv = topView();
+      const on = tv && tv.kind === "detail" ? toggleOwned(tv.id) : false;
+      renderOverlay();
+      toast(on ? "已标记为已拥有" : "已取消「已拥有」标记");
+      break;
+    }
   }
 });
 /* 反链跳转：详情/术语弹层内的「被引用」chips */
@@ -440,16 +640,18 @@ document.addEventListener("click", ev => {
    ←/→ 沿详情的同级列表翻页（与详情翻页键位一致），Esc / 点空白关闭。 */
 /* 退场动画进行中又重开/再关：先 cancel 再摆正类名（与 overlay 同一契约） */
 let cancelLbClose: (() => void) | null = null;
-function showLightbox(refId: number): void {
+/* url 给定时显示该地址的图（官方牌面变体 / 魔物头像），不带翻页；否则按 id 显示卡面 */
+function showLightbox(refId: number, url: string | null | undefined = null): void {
   const top = topView();
   const ids = top && top.kind === "detail" ? top.ids : [refId];
   let box = $("lightbox");
   if (!box || !box.classList) { box = document.createElement("div"); box.id = "lightbox"; if (document.body.appendChild) document.body.appendChild(box); }
   cancelLbClose?.(); cancelLbClose = null;
   box.classList.remove("closing");
-  box.innerHTML = `<img src="${imgFull(refId)}" alt="" width="420" height="720" decoding="async">
+  /* 官方变体的比例未知：带 width/height 属性会把异形图按 420:720 拉伸；只在卡面时写死尺寸 */
+  box.innerHTML = `<img src="${url ? esc(url) : imgFull(refId)}" alt=""${url ? "" : ' width="420" height="720"'} decoding="async">
     <button class="lb-x" data-act="close" title="关闭 (Esc)">${ICON_X}</button>
-    ${ids.length > 1 ? `<button class="lb-nav lb-prev" data-lbstep="-1" title="上一张 (←)">‹</button><button class="lb-nav lb-next" data-lbstep="1" title="下一张 (→)">›</button>` : ""}`;
+    ${!url && ids.length > 1 ? `<button class="lb-nav lb-prev" data-lbstep="-1" title="上一张 (←)">‹</button><button class="lb-nav lb-next" data-lbstep="1" title="下一张 (→)">›</button>` : ""}`;
   box.dataset.ids = ids.join(",");
   box.dataset.idx = String(Math.max(0, ids.indexOf(refId)));
   hideTip();
@@ -496,15 +698,24 @@ document.addEventListener("click", ev => {
   if (t.id === "lightbox") closeLightbox();               /* 点空白（遮罩）关闭 */
 });
 
-/* ---------- 帮助面板（快捷键与说明，复用详情弹层容器） ---------- */
+/* ---------- 帮助面板（快捷键与说明，复用详情弹层容器） ----------
+   只留「怎么用」：快捷键、各页签的一句话心智模型、几条容易踩的坑。
+   规则手册 / 卡背牌盒 / beta 前瞻 / 收藏进度这类「资料」都搬去了资料库页签——
+   它们是内容而不是操作说明，塞在帮助里既难找又把弹层撑得很长。 */
 function showHelp() {
   overlayHashClear();        /* 帮助不是视图栈的一层：清栈（连同已推的历史） */
   state.overlayStack = [];
+  const stats = dsStats();
+  const statsLine = stats
+    ? `数据版本 ${dsLatestVersion() || "—"} · 记录 ${stats.total}（角色 ${stats.chars} / 卡牌 ${stats.cards} / 技能 ${stats.skills} / 术语 ${stats.terms}） · 调整史 ${stats.historyVersions || 0} 版本 · 规则 ${stats.rules || 0} 章`
+    : "";
+  const sourceLine = dsSources().map(s => `${s.name}${s.license ? "（" + s.license + "）" : ""}`).join(" · ");
+  const kb = (sec: string, label: string) => `<button class="blchip" data-kb="${sec}">${label} ↗</button>`;
   $("detail").innerHTML = `<div class="navbtns"><button title="关闭 (Esc)" data-act="close">${ICON_X}</button></div>
-    <div class="dinfo"><h2>快捷键与说明</h2>
+    <div class="dinfo help"><h2>快捷键与说明</h2>
     <div class="dtext">
 <b>快捷键</b>
-1 / 2 / 3 / 4　切换 卡库浏览 / 牌组卡面 / 牌组列表 / 技能图鉴
+1 / 2 / 3 / 4 / 5　切换 卡库浏览 / 牌组卡面 / 牌组列表 / 技能图鉴 / 资料库
 /　聚焦卡库检索框（不在卡库时先切换过去）
 ?　打开本帮助（无弹层时）
 Esc　逐层回退：灯箱 → 概念下钻（每次退一层）→ 关闭弹层 → 牌组管理面板 → 历史面板 → 下拉菜单
@@ -512,37 +723,37 @@ Esc　逐层回退：灯箱 → 概念下钻（每次退一层）→ 关闭弹�
 ↑ ↓ ← →　卡库网格内移动焦点（焦点在网格上时生效），Enter 打开详情
 Ctrl+P　打印当前列表视图
 
-<b>页头</b>
-· 右上角是全局动作图标钮（悬浮可看说明）：主题三态（跟随系统 / 浅色 / 深色，跟随系统时随系统实时切换）、随便看看（随机打开一张可构筑卡牌）、本帮助。
-
-<b>卡库浏览</b>
-· 检索分两步：先按类别 / 元素 / 费用等筛选卡池，再在结果内按关键词搜索，两步互不干扰。
-· 类别数字是「可构筑 / 不可构筑」双计数（如「队伍状态 0/234」），默认只列可构筑的牌（${poolStats.buildable} 张）。
-· 对局中生成的实体与历史版本变体折叠在「对局实体与历史变体」分组里，点标题展开；排序旁的「显示不可构筑」开关可把它们平铺进来（选择记在本地）。
-· 筛选与检索状态会记在地址栏里，复制链接即可把当前屏分享给他人。
-· 卡块上的「⇄」把卡加入对比（最多 4 张）；对比面板的「相似卡」按同类同费给出替换候选。
+<b>五个页签各管一件事</b>
+· <b>卡库浏览</b>：找牌。先按类别 / 元素 / 费用 / 伤害 / 目标等筛选，再在结果内检索；类别数字是「可构筑 / 不可构筑」双计数，对局实体与历史变体默认折叠。
+· <b>牌组 · 卡面 / 列表</b>：看一副牌。粘贴分享码即解析；底部牌组栏管理多套牌组，凑齐 3 角色 + 30 行动牌后生成分享码。
+· <b>技能图鉴</b>：全部角色技能与装备牌特技，按所属分组，支持名字 / 拼音 / 所属检索。
+· <b>资料库</b>：周边资料——${kb("ver", "版本动态")}、${kb("rules", "规则手册")}、${kb("decks", "社区牌组")}、${kb("meta", "环境情报")}、${kb("coll", "收藏进度")}、${kb("enemy", "魔物牌")}、${kb("match", "对局记录")}、${kb("beta", "beta 前瞻")}。
 
 <b>详情与概念</b>
 · 点击卡面看大图：灯箱里 ← / → 沿同级列表翻页，Esc 或点空白关闭。详情页的翻页（‹ ›）翻的也是同级列表——从牌组进入按牌组顺序，从卡库进入按当前筛选结果。
 · 卡文中的术语（如「感电」）可悬浮预览释义，点击进入概念页；释义里的术语继续点进去可逐层下钻，返回钮 / Esc 逐层退回。
-· 概念页里的卡牌 / 角色条目可反向跳到详情；「被引用」列出引用了该概念的其它卡牌。
-· 类型以数据源为准：装备 / 支援（场地、伙伴、道具由标签标出）/ 事件牌可入牌组；状态 / 队伍状态 / 召唤物 / 附加状态是对局中生成的实体，不入牌组。
+· 「版本」下拉是时间机器：按历史版本重建文本与费用，地址栏随之变成 <code>#card=ID@vX</code>，可直接分享某一版的牌。
 
-<b>技能</b>
-· 「技能图鉴」页签收录全部角色技能与装备牌特技：按所属分组、类型筛选，支持名字 / 拼音 / 所属检索；点行进技能页（链接可分享），点组头的所属名看卡牌详情。
-· 角色详情列出全部技能（含被动与准备技能）：行尾是费用（元素骰 + 充能）；准备技能标「准备 n 轮」，并可跳到它的「准备中状态」。
+<b>时间机器的两种用法</b>
+· 详情页「版本」= 看这一张牌的旧文本；卡库筛选里的「截至 vX」= 只列当时已有的牌，之后调整过的标「旧版」，从那里点进详情也是旧文本。
+
+<b>拥有与缺卡</b>
+· 详情页的「拥有」标记游戏里已拿到的牌（只存本机，随备份导出）。卡库的「拥有」开关只看你有的牌；牌组医生据此按获取方式列出缺卡清单。没标记过时医生不会 nag。
 
 <b>牌组</b>
 · 「加入牌组」把卡牌加入底部牌组栏：同名卡 2 张（秘传整套限 1 张），按钮显示份数，加满变「已满」，「移出」一次清空。
-· 限制分两组：牌组限制（加入前校验，管理面板列出缺口）与打出限制（对局中生效——秘传限 1、天赋须在场、武器限定等）；卡面左上角徽标是同一套信息的简写。
-· 底部牌组栏可管理多套牌组，凑齐 3 角色 + 30 行动牌后「生成分享码」给他人导入；「牌组工具 → 加载示例牌组」一键载入示例。
-· 牌组分享码的解析框在牌组页签（卡面 / 列表）上方的操作条里，粘贴即自动解析。
-· 「牌组工具 → 牌组对比」比较两套分享码：粘贴两套分享码或「用当前」，并排看新增 / 移除 / 数量变化。
+· 限制分两组：牌组限制（加入前校验，管理面板列出缺口）与打出限制（对局中生效）；卡面左上角徽标是同一套信息的简写。
+· 牌组医生在「管理」面板底部：错误（按所选版本不合法）/ 警告（规则上会落空：武器没人能装、元素幻变队伍不符）/ 建议（支援区上限、平均费用）。每条都能跳规则、定位关联卡。
+· 「牌组工具」里：加载示例牌组、历史记录、牌组对比、备份与恢复、导入文本牌表、打印。
+
+<b>社区样本与统计的口径</b>
+· 「样本热度」是官方卡牌广场快照里的出现频率，带样本量与快照日期，<b>不是胜率</b>；对局记录是你自己的数据，样本小的时候别当结论用。
 
 <b>数据</b>
-· 卡牌数据来自 piovium 官方静态数据（简体中文），规则与术语释义来自 genshin-db 快照${dataOrigins.has("builtin")
+· 卡牌数据来自 piovium 官方静态数据（简体中文），规则、获取方式与魔物牌来自 genshin-db 快照${dataOrigins.has("builtin")
   ? "；本页已内置一份数据快照，断网也能浏览与构筑，卡面图仍需联网"
   : "，由站点随构建产物提供，刷新页面即取最新"}。
+· ${esc(statsLine)}${statsLine ? "<br>" : ""}· 来源：${esc(sourceLine)}。
 </div></div>`;
   setOverlayOpen(true);
 }
@@ -699,7 +910,7 @@ function showTermModal(name, fromHistory = false) {
   if (!overlayOpen()) state.overlayStack = [];
   state.overlayStack.push({ kind: "term", name });
   const nt = topView();
-  const h = overlayHashOf(nt);
+  const h = hashOf(nt);
   if (!fromHistory && h) { overlayHashPush(h); nt!.hpushed = true; }
   renderOverlay();
 }
@@ -748,12 +959,36 @@ $("overlay").addEventListener("click", ev => {
    这里替代模板里的内联 onload/onerror：内联处理器引用的是全局函数，
    生产 IIFE 没有全局（P4 去全局化后残留，会抛 ReferenceError 兜底失效）。
    处理函数住在 model（数据语义），接线在这里（与其他 document 监听同处）。 */
+/* 卡面加载完成 → 停掉 shimmer（CSS 里 .ld 只做 animation:none，不控制透明度）。
+   除了 load 事件，还要主动扫一遍：命中缓存的图片插入文档时可能已经是 complete，
+   浏览器不会再派发 load——不扫就会一直闪下去（也白烧动画帧）。 */
+function sweepArt(): void {
+  const imgs = document.querySelectorAll ? document.querySelectorAll("img:not(.ld)") : [];
+  imgs.forEach(img => {
+    const i = img as HTMLImageElement;
+    if (i.complete && i.naturalWidth > 0) i.classList.add("ld");
+  });
+}
+let artSweepQueued = false;
+function scheduleArtSweep(): void {
+  if (artSweepQueued) return;
+  artSweepQueued = true;
+  const run = () => { artSweepQueued = false; sweepArt(); };
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(run); else setTimeout(run, 0);
+}
 document.addEventListener("load", ev => {
   const t = ev.target as HTMLImageElement | null;
   if (t && t.tagName === "IMG" && t.classList.contains("noart-icon")) artIconReady(t);
-  /* 卡面图淡入：load 后加 .ld，配合 CSS 的 opacity 过渡（shimmer 占位在图到前打底） */
-  if (t && t.tagName === "IMG" && t.classList.contains("card-img")) t.classList.add("ld");
+  /* 任何卡面/大图加载完都停掉 shimmer（不只看 card-img：卡库瓦片没有这个类名） */
+  if (t && t.tagName === "IMG" && (t.classList.contains("card-img") || (t.closest && t.closest(".imgbox, .dimg")))) t.classList.add("ld");
 }, true);
+/* 网格 / 分页 / 检索瓦片都是 innerHTML 重建：新增节点后扫一次缓存的已加载图 */
+if (typeof MutationObserver === "function") {
+  try {
+    const mo = new MutationObserver(() => scheduleArtSweep());
+    mo.observe(document.body, { childList: true, subtree: true });
+  } catch (e) { /* 极端环境没有 body：退化为只靠 load 事件 */ }
+}
 document.addEventListener("error", ev => {
   const t = ev.target as HTMLImageElement | null;
   if (!t || t.tagName !== "IMG") return;
@@ -774,4 +1009,4 @@ document.addEventListener("keydown", ev => {
   if (el) showDetail(Number(el.dataset.id));
 }));
 
-export { backlinkHtml, charTalentChips, draftHas, deckActionHtml, topView, overlayOpen, setOverlayOpen, pagerContextFor, detailView, renderedView, renderOverlay, showDetail, overlayBack, overlayClose, modalStep, viewLabel, navBar, pagerHtml, renderDetailView, showHelp, showLightbox, closeLightbox, lightboxOpen, lightboxStep, tip, canHover, tipTerm, hideTip, renderTermView, showTermModal, termRoute, openTermName, syncOverlayToHash };
+export { backlinkHtml, charTalentChips, draftHas, deckActionHtml, topView, overlayOpen, setOverlayOpen, pagerContextFor, detailView, renderedView, renderOverlay, showDetail, overlayBack, overlayClose, modalStep, viewLabel, navBar, pagerHtml, renderDetailView, variantsHtml, popHtml, similarHtml, showHelp, showLightbox, closeLightbox, lightboxOpen, lightboxStep, tip, canHover, tipTerm, hideTip, renderTermView, showTermModal, termRoute, openTermName, syncOverlayToHash, sweepArt };

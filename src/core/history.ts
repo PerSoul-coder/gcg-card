@@ -36,21 +36,24 @@ export function safeReplaceState(state: unknown, url: string): void {
 const hasWindowListeners = (): boolean =>
   typeof window !== "undefined" && typeof window.addEventListener === "function";
 
-/** 可回退层对应的历史 hash（不含 #）。不可回退层 / 空栈返回 null。 */
-export function overlayHashOf(view: { kind: string; id?: number; name?: string; key?: string } | null | undefined): string | null {
+/** 详情层的 hash：#card=ID，带版本时 #card=ID@vX（时间机器的深链，X 是历史版本号）。 */
+export function overlayHashOf(view: { kind: string; id?: number; name?: string; key?: string; asOf?: string } | null | undefined): string | null {
   if (!view) return null;
-  if (view.kind === "detail") return "card=" + view.id;
+  if (view.kind === "detail") return "card=" + view.id + (view.asOf ? "@" + view.asOf : "");
   if (view.kind === "term") return "t=" + encodeURIComponent(String(view.name ?? ""));
   if (view.kind === "skill") return "s=" + String(view.key ?? "");
   return null;
 }
 
-/** 解析 hash 指向的可回退层；不指向任何层时返回 null。入参是未解码的 hash 片段。 */
+/** 解析 hash 指向的可回退层；不指向任何层时返回 null。入参是未解码的 hash 片段。
+ *  asOf 只在详情层出现：跟随链接的人看到的也是那一版的文本。 */
 export function overlayHashParse(h: string):
-  { kind: "detail"; id: number } | { kind: "term"; name: string } | { kind: "skill"; key: string } | null {
+  { kind: "detail"; id: number; asOf?: string } | { kind: "term"; name: string } | { kind: "skill"; key: string } | null {
   if (h.startsWith("card=")) {
-    const id = Number(h.slice(5));
-    return Number.isFinite(id) && id > 0 ? { kind: "detail", id } : null;
+    const m = /^card=(\d+)(?:@(v\d+(?:\.\d+)*))?/.exec(h);
+    if (!m) return null;
+    const id = Number(m[1]);
+    return Number.isFinite(id) && id > 0 ? { kind: "detail", id, ...(m[2] ? { asOf: m[2] } : {}) } : null;
   }
   if (h.startsWith("t=")) return { kind: "term", name: h.slice(2) };
   if (h.startsWith("s=")) return { kind: "skill", key: h.slice(2) };

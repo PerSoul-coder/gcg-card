@@ -6,11 +6,21 @@ import { decodeRaw, encodeRaw } from "./10-codec";
 import { syncTileQty } from "./85-views";
 import { pool, addFavs, favs } from "./45-pool";
 import { state } from "./data/state";
-import type { Deck, Draft } from "./types";
-import { STORAGE_KEYS, imgFull, eleIcon, ICON_X, ICON_PLUS } from "./core/resources";
+import { deckAnalysis } from "./82-doctor";
+import { STORAGE_KEYS, imgIcon, eleIcon, ICON_X, ICON_PLUS, ICON_STAR } from "./core/resources";
 import { esc, toast } from "./core/dom";
 import { registerLayer, setModalLayer } from "./core/layers";
 import { TYPE_ZH } from "./data/model";
+import { historyVersions } from "./data/history";
+import { addOwned, isOwned, owned } from "./data/ownership";
+import { addMatches, matches } from "./data/matches";
+import type { Deck, Draft, MatchRecord } from "./types";
+import { termEntries } from "./40-concepts";
+
+/* 牌组医生的版本校验目标：空串 = 最新版本；面板下拉切换，只影响医生这一块 */
+let anaVer = "";
+/** 设置牌组医生的校验版本（面板下拉与测试共用入口）。 */
+export function setAnaVer(v: string): void { anaVer = v || ""; }
 
 /* ---------- 牌组：多牌组存储 + 草稿门面 ----------
    decks: [{id, name, chars:[], cards:[[id,count]], updatedAt}]，持久化于 localStorage。
@@ -233,6 +243,7 @@ function deckProblems(): Array<{ text: string; ids: number[] }> {
     errs.push({ text: `${reqGapText(req, draft.chars)}——${names.join("、")}`, ids });
   return errs;
 }
+/* 牌组医生（deckAnalysis）已独立到 82-doctor.ts：规则越加越多，不再和存储 / 面板混在一个文件里。 */
 /* 生成分享码：格式硬校验（3 角色 + 30 张 + 秘传限 1 + 同名上限）→ 编码 → 解码自校验 */
 function draftEncode() {
   const errs = deckProblems();
@@ -273,7 +284,7 @@ function renderDraftPanel() {
     const c = recordOfId(id);
     if (!c) return `<div class="dslot empty"><span>失效角色</span></div>`;
     const el = (c ? c.stats.element : "");
-    return `<div class="dslot"><img src="${imgFull(id)}" loading="lazy" decoding="async" alt="">
+    return `<div class="dslot"><img src="${imgIcon(id)}" loading="lazy" decoding="async" alt="">
       <b>${el ? eleIcon(el) : ""}${esc(c.name)}</b><button data-rmc="${id}" title="移除">${ICON_X}</button></div>`;
   };
   /* 牌组列表：点击切换活动牌组；重命名/复制/删除逐项操作 */
@@ -281,7 +292,7 @@ function renderDraftPanel() {
     const n = d.cards.reduce((s, [, c]) => s + c, 0);
     const avatars = d.chars.slice(0, 3).map(id => {
       const c = recordOfId(id);
-      return c ? `<img class="dk-av" src="${imgFull(id)}" alt="" title="${esc(c.name)}" loading="lazy">` : "";
+      return c ? `<img class="dk-av" src="${imgIcon(id)}" alt="" title="${esc(c.name)}" loading="lazy">` : "";
     }).join("");
     const name = deckRenameId === d.id
       ? `<input class="dk-rename" data-dkren-input="${d.id}" value="${esc(d.name)}" maxlength="24">`
@@ -308,6 +319,40 @@ function renderDraftPanel() {
   const order = ["装备牌", "支援牌", "事件牌"].filter(t => byType[t])
     .concat(Object.keys(byType).filter(t => !["装备牌", "支援牌", "事件牌"].includes(t)));
   const problems = deckProblems();
+  const analysis = deckAnalysis(draft, anaVer);
+  /* 三级提示：错误（按所选版本不合法）/ 警告（规则上会落空）/ 建议（容量与经济）。
+     规则名能对上术语表才可点（打开概念页）；关联卡给「定位」 */
+  const LV_ZH = { err: "错误", warn: "警告", info: "建议" };
+  const issueHtml = i => `<div class="ana-item ${i.level}">
+      <span class="ana-lv">${LV_ZH[i.level]}</span>
+      <span class="ana-txt">${esc(i.text)}${i.rule && termEntries(i.rule).length ? `<button class="ana-rule" data-term="${esc(i.rule)}" title="查看「${esc(i.rule)}」的规则释义">${esc(i.rule)} ↗</button>` : ""}</span>
+      ${i.ids.length ? `<button class="ana-go" data-vgoto="${i.ids.join(",")}" title="定位：打开第一张关联卡">定位</button>` : ""}
+      ${i.ver ? `<span class="ana-tag">${esc(i.ver)}</span>` : ""}</div>`;
+  const issues = analysis.issues.map(issueHtml).join("");
+  const stats = analysis.stats;
+  const fxParts = [stats.maxHit ? `峰值伤害 ${stats.maxHit}` : "", stats.heals ? `治疗牌 ${stats.heals}` : "", stats.shields ? `护盾牌 ${stats.shields}` : ""].filter(Boolean);
+  const anaStats = `平均 ${stats.avgDice.toFixed(2)} 骰 · 0 骰 ${stats.zeroCost} 张 · 战斗行动 ${stats.combatActions}/${stats.cardCount} · 支援 ${stats.support} · 武器 ${stats.weapons} · 圣遗物 ${stats.artifacts}${fxParts.length ? " · " + fxParts.join(" · ") : ""}`;
+  /* 版本校验下拉：36 个版本倒序，缺省按最新 */
+  const vers = historyVersions();
+  const verSel = vers.length
+    ? `<select class="ana-versel" data-anaver title="按指定历史版本校验：该版本里是否已有这些牌">${["", ...vers.slice().reverse()].map(v => `<option value="${esc(v)}"${anaVer === v ? " selected" : ""}>${v ? "按 " + esc(v) + " 校验" : "按最新版本校验"}</option>`).join("")}</select>` : "";
+  /* 缺卡清单：只在标记过「我的拥有」后才有意义（没标记过不 nag，只给一个入口） */
+  const miss = analysis.missing;
+  const ownAll = `<button class="lbtn" data-ana-own="1" title="把这套牌组里的全部角色与卡牌标记为已拥有">这套牌我都拥有</button>`;
+  let missHtml = "";
+  if (!owned.size) {
+    missHtml = `<div class="ana-hint">${ICON_STAR} 在卡牌详情里点「拥有」标记游戏里已拿到的牌，这里会按获取方式列出还缺哪些牌。${ownAll}</div>`;
+  } else if (!miss.length) {
+    missHtml = `<div class="ana-ok">按「我的拥有」标记：这套牌组的牌都已拥有。</div>`;
+  } else {
+    const byKind = new Map<string, typeof miss>();
+    for (const m of miss) (byKind.get(m.kind) || byKind.set(m.kind, []).get(m.kind)!).push(m);
+    const groups = [...byKind.entries()].sort((a, b) => b[1].length - a[1].length);
+    missHtml = `<details class="ana-miss"${miss.length <= 6 ? " open" : ""}><summary>缺卡清单 <b>${miss.length}</b> 种<span>${groups.map(([k, l]) => `${k} ${l.length}`).join(" · ")}</span></summary>
+      ${groups.map(([k, l]) => `<div class="miss-kind"><b>${esc(k)}</b>${l.map(m => `<button class="miss-row" data-vgoto="${m.id}" title="查看获取方式与详情">
+        <span class="miss-name">${esc(m.name)}${m.count > 1 ? `<i>×${m.count}</i>` : ""}</span><span class="miss-text">${esc(m.text || "获取方式未知")}</span></button>`).join("")}</div>`).join("")}
+      <div class="miss-act">${ownAll}</div></details>`;
+  }
   $("draftPanel").innerHTML = `
     <div class="dp-head"><b>牌组管理</b>
       <span class="dp-acts">
@@ -319,12 +364,18 @@ function renderDraftPanel() {
       <span class="dp-acts"><button id="draftClear">清空</button></span></div>
     <div class="dp-chars">${[0, 1, 2].map(slot).join("")}</div>
     ${order.map(t => `<div class="dp-type">${t}</div>` + byType[t].map(x => `
-      <div class="dp-row"><span class="dp-name">${x.el ? eleIcon(x.el) : ""}${esc(x.name)}</span><span class="dp-cost">${esc(x.cost || "—")}</span>
+      <div class="dp-row"><span class="dp-name">${x.el ? eleIcon(x.el) : ""}${esc(x.name)}${owned.size && !isOwned(x.id) ? `<i class="dp-miss" title="尚未拥有（见下方缺卡清单）">缺</i>` : ""}</span><span class="dp-cost">${esc(x.cost || "—")}</span>
         <span class="dp-cnt"><button data-dec="${x.id}" title="减少一张">−</button><b>×${x.count}</b><button data-inc="${x.id}"${x.count >= copyLimit(x.id) ? " disabled" : ""} title="${x.count >= copyLimit(x.id) ? (copyLimit(x.id) === 1 ? "秘传牌整套限 1 张" : "同名卡上限 " + copyLimit(x.id) + " 张") : "再加一张"}">${ICON_PLUS}</button></span>
         <button class="dp-rm" data-rm="${x.id}" title="移除">${ICON_X}</button></div>`).join("")).join("") || `<div style="color:var(--dim);padding:10px 4px">行动牌为空——在卡库或检索中点击「＋」加入</div>`}
     <div class="dk-val${problems.length ? " err" : " ok"}">${problems.length
       ? problems.map(p => `<button class="val-item" data-vgoto="${p.ids.join(",")}"${p.ids.length ? ` title="点击定位（打开关联卡）"` : " disabled"}>⚠ ${esc(p.text)}</button>`).join("")
-      : "✓ 符合构筑规则，可生成分享码"}</div>`;
+      : "✓ 符合构筑规则，可生成分享码"}</div>
+    <div class="dk-ana">
+      <div class="ana-head"><div class="dp-type">牌组医生</div>${verSel}</div>
+      <div class="ana-stats">${esc(anaStats)}</div>
+      ${issues || `<div class="ana-ok">按${anaVer ? esc(anaVer) : "最新版本"}未发现落空或超限的构筑问题。</div>`}
+      ${missHtml}
+    </div>`;
 }
 /* 重命名提交：Enter / 失焦均提交，Esc 取消 */
 function commitDeckRename(inp) {
@@ -372,6 +423,21 @@ $("draftPanel").addEventListener("focusout", ev => {
   if (noteInp) { commitDeckNote(noteInp); return; }
   const inp = t.closest ? t.closest("[data-dkren-input]") : null;
   if (inp) commitDeckRename(inp);
+});
+/* 牌组医生：版本校验下拉 / 「这套牌我都拥有」 */
+$("draftPanel").addEventListener("change", ev => {
+  const sel = (ev.target as HTMLElement).closest("[data-anaver]") as HTMLSelectElement | null;
+  if (!sel) return;
+  anaVer = sel.value || "";
+  renderDraftPanel();
+});
+$("draftPanel").addEventListener("click", ev => {
+  if (!(ev.target as HTMLElement).closest("[data-ana-own]")) return;
+  ev.stopPropagation();
+  const ids = [...draft.cards.keys(), ...draft.chars];
+  const n = ids.length ? addOwned(ids) : 0;
+  renderDraftPanel();
+  toast(ids.length ? (n ? `已标记 ${n} 张为已拥有` : "这套牌组的牌已全部标记为已拥有") : "当前牌组是空的，没有可标记的牌", !ids.length);
 });
 
 /* ---------- 核心牌标记（属于活动牌组的构筑事实） ----------
@@ -429,20 +495,22 @@ registerLayer({ id: "draftPanel", isOpen: draftPanelOpen, close: closeDraftPanel
 
 /* ---------- 备份与恢复 ----------
    localStorage 按 origin 隔离：从本地文件迁到托管站点（或换设备）时牌组不会跟
-   过去——备份/恢复就是迁移路径。备份是自描述 JSON（牌组 + 收藏）；恢复逐条
-   走 normalizeDeck 同一单点消毒，id 相同视为同一套牌、updatedAt 新者胜，
-   只增改不删除（非破坏性合并，无需预确认）。 */
+   过去——备份/恢复就是迁移路径。备份是自描述 JSON（牌组 + 收藏 + 拥有标记 + 对局记录）；
+   恢复逐条走 normalizeDeck 同一单点消毒，id 相同视为同一套牌、updatedAt 新者胜，
+   只增改不删除（非破坏性合并，无需预确认）。v1 备份（只有 decks/favs）照常可恢复。 */
 const BACKUP_FORMAT = "gi-decks-backup";
-interface DecksBackup { format: string; version: 1; exportedAt: string; decks: Deck[]; favs: number[] }
+interface DecksBackup { format: string; version: 2; exportedAt: string; decks: Deck[]; favs: number[]; owned: number[]; matches: MatchRecord[] }
 function exportDecksBackup(): DecksBackup {
   return {
-    format: BACKUP_FORMAT, version: 1, exportedAt: new Date().toISOString(),
+    format: BACKUP_FORMAT, version: 2, exportedAt: new Date().toISOString(),
     decks: decks.map(d => ({ ...d, chars: [...d.chars], cards: d.cards.map(p => [p[0], p[1]] as [number, number]), ...(d.core ? { core: [...d.core] } : {}) })),
     favs: [...favs],
+    owned: [...owned],
+    matches: matches.map(m => ({ ...m, chars: [...m.chars], opp: [...m.opp] })),
   };
 }
-function mergeDecksBackup(raw: unknown): { added: number; updated: number; kept: number; favsAdded: number; invalid: number } {
-  const stat = { added: 0, updated: 0, kept: 0, favsAdded: 0, invalid: 0 };
+function mergeDecksBackup(raw: unknown): { added: number; updated: number; kept: number; favsAdded: number; ownedAdded: number; matchesAdded: number; invalid: number } {
+  const stat = { added: 0, updated: 0, kept: 0, favsAdded: 0, ownedAdded: 0, matchesAdded: 0, invalid: 0 };
   if (!raw || typeof raw !== "object") throw new Error("备份文件格式不对");
   const b = raw as Partial<DecksBackup>;
   if (b.format !== BACKUP_FORMAT || !Array.isArray(b.decks)) throw new Error("备份文件格式不对（期望 gi-decks-backup）");
@@ -455,7 +523,23 @@ function mergeDecksBackup(raw: unknown): { added: number; updated: number; kept:
     else stat.kept++;
   }
   if (Array.isArray(b.favs)) stat.favsAdded = addFavs(b.favs);
+  if (Array.isArray(b.owned)) stat.ownedAdded = addOwned(b.owned);
+  if (Array.isArray(b.matches)) stat.matchesAdded = addMatches(b.matches);
   saveDecks(); syncFromActive(); renderDraft();
   return stat;
+}
+/* ---------- 导入现成牌组（社区样本 / 经典参考）----------
+ * 社区分享的牌组本身已经合法，不逐张过门槛；但数据版本可能不同——任何一张对不上
+ * 当前数据（下架 / 不存在）就整包拒绝并说明，而不是导入一套缺牌的残局。 */
+export function importDeckAs(name: string, chars: number[], cards: Array<[number, number]>): Deck | null {
+  const ids = [...chars, ...cards.map(([id]) => id)];
+  if (ids.some(id => shareOfId(id) == null)) { toast("这套牌组里有当前数据里不存在的牌，无法导入", true); return null; }
+  const d = newDeck((name || "").trim().slice(0, 24) || "导入牌组");
+  d.chars = chars.map(Number);
+  d.cards = cards.map(([id, n]) => [Number(id), Math.max(1, Number(n) || 1)]);
+  saveDecks(); syncFromActive(); renderDraft();
+  const errs = deckProblems();
+  if (errs.length) toast(`已导入，但有 ${errs.length} 条构筑校验未通过（见牌组管理）`, true);
+  return d;
 }
 export { draft, decks, activeDeckId, deckRenameId, deckNoteId, loadDecks, saveDecks, activeDeck, deckSeq, newDeck, normalizeDeck, syncFromActive, saveDraft, loadDraft, pruneDraft, draftTotal, COPY_LIMIT, LEGEND_COPY_LIMIT, copyLimit, draftAdd, draftRemoveChar, draftRemoveCard, draftSetCount, draftClear, draftLoadCurrent, deckProblems, draftEncode, renderDraft, renderDraftPanel, commitDeckRename, exportDecksBackup, mergeDecksBackup };

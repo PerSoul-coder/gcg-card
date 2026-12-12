@@ -112,6 +112,9 @@ export const recordOfId = (id: number | null | undefined): GcgRecord | null =>
   id == null ? null : byId.get(Number(id)) || null;
 export const isCharId = (id: number | null | undefined): boolean =>
   id != null && byId.get(Number(id))?.kind === "char";
+/** PvE 魔物牌：角色牌形状（生命 / 充能 / 技能），但永不可加入牌组。 */
+export const isEnemyId = (id: number | null | undefined): boolean =>
+  id != null && !!byId.get(Number(id))?.flags.enemy;
 /** 显示名：id 无效时退回 "#id"，调用方不必各自判空。 */
 export const nameOfId = (id: number | null | undefined): string =>
   recordOfId(id)?.name || (id == null ? "" : "#" + id);

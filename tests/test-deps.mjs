@@ -145,7 +145,7 @@ return (async () => {
   assert(detailHtml.includes("牌组限制") && detailHtml.includes("加入牌组需满足"), "详情：牌组限制组标题与提示");
   assert(detailHtml.includes("打出限制") && detailHtml.includes("对局中生效"), "详情：打出限制组标题与提示");
   assert(detailHtml.includes('data-goto="1101"'), "详情：牌组限制中的角色名可点击跳转");
-  assert(detailHtml.includes("--ec:var(--cryo)") && detailHtml.includes("ele-svg"), "详情：天赋牌按关联角色显示元素图标");
+  assert(detailHtml.includes("--ec:var(--cryo)") && detailHtml.includes('<use href="#gi-el-CRYO">'), "详情：天赋牌按关联角色显示元素图标（引用文档内精灵）");
   showDetail(331101);
   const resDetail = String($("detail").innerHTML);
   assert(resDetail.includes("--ec:var(--cryo)") && resDetail.includes("元素共鸣"), "详情：元素共鸣牌由牌组限制继承元素图标");

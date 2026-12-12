@@ -1,17 +1,17 @@
 /* 85-views.ts —— 卡面 / 列表视图与卡库浏览：筛选、分面、分页、瓦片渲染。 */
 import { R_STYLE, R_ZH, allReqs, depBadges, reqElement } from "./30-deps";
-import { recordOfId, isCharId, nameCmp } from "./data/records";
+import { recordOfId, isCharId, nameCmp, isEnemyId } from "./data/records";
 import { $ } from "./core/dom";
 import { safeReplaceState } from "./core/history";
-import { CAT_ORDER, clearBrowseFilters, corpusKey, descSnippet, hlText, loadRecent, nearNames, resultTypeLabel, searchCards, searchState, toggleSearchScope } from "./70-search";
+import { CAT_ORDER, clearBrowseFilters, descSnippet, hlText, loadRecent, nearNames, resultTypeLabel, searchCards, searchState, toggleSearchScope } from "./70-search";
 import { termEntries } from "./40-concepts";
 import { MECHS, mechLabel, mechMaskOf } from "./44-mechs";
 import { POOL_TYPE_ORDER, pool, poolStats, poolVersion, verCmp } from "./45-pool";
 import { activeDeck, copyLimit, draft, draftAdd, isCore, toggleCore } from "./80-deck";
 import { dataReady } from "./20-data";
-import { openTermName, showDetail } from "./90-detail";
+import { openTermName, showDetail, showDetailAt } from "./90-detail";
 import { state } from "./data/state";
-import { STORAGE_KEYS, imgFull, ELE_ZH, ELE_COLOR, ENERGY_ICON, ELE_ICONS, eleIcon, enPips, ICON_PLUS, ICON_STAR } from "./core/resources";
+import { STORAGE_KEYS, imgFull, ELE_ZH, ELE_COLOR, ENERGY_ICON, eleIcon, enPips, ICON_PLUS, ICON_STAR } from "./core/resources";
 import { favs, isFav, toggleFav } from "./45-pool";
 import { rcStripHtml } from "./46-recent";
 import { esc } from "./core/dom";
@@ -22,6 +22,10 @@ import { linkify } from "./40-concepts";
 import { KIND_ZH } from "./50-backlinks";
 import { HOT_WORDS, browseActive, inputHint, matchChip, scopeRow } from "./70-search";
 import { cmpBtnHtml } from "./88-compare";
+import { owned, isOwned } from "./data/ownership";
+import { popularityOf, squareMeta } from "./data/community";
+import { availableAt, historyData, historyVersions, versionCmp } from "./data/history";
+import { toast } from "./core/dom";
 
 /* ---------- 概览条（含费用曲线 / 充能 / 限制统计） ---------- */
 function renderSummary() {
@@ -65,7 +69,7 @@ function renderSummary() {
 
   $("summary").innerHTML = `
     <div class="sum-chars">${state.current!.chars.map(c => `
-      <span class="chip"><span class="edot" style="--ec:${ELE_COLOR[c.element || ""] || "var(--faint)"}">${ELE_ICONS[c.element || ""] || ""}</span>${esc(c.name)}<small class="chip-en">${enPips(c.energy || 0)}</small></span>`).join("")}
+      <span class="chip"><span class="edot" style="--ec:${ELE_COLOR[c.element || ""] || "var(--faint)"}">${c.element ? eleIcon(c.element) : ""}</span>${esc(c.name)}<small class="chip-en">${enPips(c.energy || 0)}</small></span>`).join("")}
     </div>
     <div class="sum-types"><span>元素构成：<b>${elesHtml}</b></span><span>${typeCounts}</span><span>版本跨度：<b>${esc(vers.join(" ~ "))}</b></span></div>
     <div class="sum-extra">${energyChip}${rChips}${coreChip}</div>
@@ -140,7 +144,7 @@ function renderGrid() {
     <div class="char-row">${state.current!.chars.map(c => `
       <div class="char-card"><div class="imgbox" data-id="${c.id}">
         <img class="card-img" src="${imgFull(c.id)}" decoding="async" width="420" height="720" alt="${esc(c.name)}">
-        <span class="el-badge" style="background:${ELE_COLOR[c.element] || "var(--faint)"}"><span class="badge-ico">${ELE_ICONS[c.element] || ""}</span>${ELE_ZH[c.element] || c.element}</span>
+        <span class="el-badge" style="background:${ELE_COLOR[c.element] || "var(--faint)"}"><span class="badge-ico">${c.element ? eleIcon(c.element) : ""}</span>${ELE_ZH[c.element] || c.element}</span>
         <span class="en-badge">${enPips(c.energy || 0)}</span>
       </div>
       <div class="cap">${esc(c.name)}<small>生命 ${c.hp} · 充能 ${c.energy} · ${esc(c.since || "")}</small></div></div>`).join("")}
@@ -247,16 +251,17 @@ function searchTile(r) {
       ${r.match === "desc" && r.descText ? `<div class="tsnip">${descSnippet(r.descText, searchState.q) || ""}</div>` : ""}</div>`;
   }
   const isChar = r.kind === "char";
+  const enemy = isChar && isEnemyId(r.id);
   /* kind 为角色/卡牌时 id 必定存在（概念命中走上面分支），这里取到的是原始记录 */
   const raw = recordOfId(r.id!);
   if (!raw) return "";   /* 数据里出现检索命中但卡池缺记录：宁可空着也不渲染半张卡 */
   const ele = raw.stats.element;
-  const meta = isChar ? `${eleIcon(ele)} ${ELE_ZH[ele] || ele} · 生命 ${raw.stats.hp} · 充能 ${raw.stats.maxEnergy}`
+  const meta = isChar ? `${enemy ? `<span class="vwarn enemy">魔物</span>` : ""}${eleIcon(ele)} ${ELE_ZH[ele] || ele} · 生命 ${raw.stats.hp} · 充能 ${raw.stats.maxEnergy}`
     : `${ele ? eleIcon(ele) + " · " : ""}${esc(raw.typeZh)}${costText(raw.stats.cost) ? " · " + esc(costText(raw.stats.cost)) : ""}`;
   /* 依赖徽标：与卡面/卡库同一套渲染（牌组限制 + 打出限制） */
   const badges = isChar ? "" : depBadges([...raw.reqs.deck, ...raw.reqs.play]);
-  /* 不可构筑原因区分：对局实体（状态/召唤物）vs 历史版本变体 */
-  const noShareWarn = r.noShare
+  /* 不可构筑原因区分：对局实体（状态/召唤物）vs 历史版本变体；魔物牌已在 meta 里标出 */
+  const noShareWarn = r.noShare && !enemy
     ? (raw.domain === "field"
       ? `<span class="vwarn" title="对局中生成的实体，不可加入构筑">实体</span>`
       : `<span class="vwarn" title="历史版本变体，不可加入构筑">变体</span>`)
@@ -296,9 +301,12 @@ function browseSearchResultsHtml() {
   const buildCards = cards.filter(r => r.buildable !== false);
   const otherCards = cards.filter(r => r.buildable === false);
   /* 「显示不可构筑」是全局开关：打开时检索结果也平铺，不再折叠 */
+  const heroHits = shown.filter(r => r.kind === "char" && !isEnemyId(r.id));
+  const enemyHits = shown.filter(r => r.kind === "char" && isEnemyId(r.id));
   const groups: Array<[string, SearchHit[]]> = ([
-    ["角色", shown.filter(r => r.kind === "char")],
+    ["角色", heroHits],
     ["行动牌", showUnbuildable ? cards : buildCards],
+    ["魔物牌", enemyHits],
     ["技能", shown.filter(r => r.kind === "concept" && r.ckind === "skill")],
     ["概念", shown.filter(r => r.kind === "concept" && r.ckind !== "skill")],
   ] as Array<[string, SearchHit[]]>).filter(([, list]) => list.length);
@@ -329,8 +337,8 @@ function browseSearchResultsHtml() {
    机制 / 版本）。计数为 facet 计数：每个可选值按"其余维度全部生效"统计，
    点进去不会把人带向空结果。 */
 /** 卡库筛选状态：筛选维度 + 排序。u（是否显示不可构筑）是全局开关，不在这里。 */
-type FilterKey = "type" | "el" | "cost" | "energy" | "tag" | "mech" | "ver";
-interface BrowseState { type: string; el: string; cost: string; energy: string; tag: string; mech: string; ver: string; sort: string; dir: number }
+type FilterKey = "type" | "el" | "cost" | "energy" | "tag" | "mech" | "obtain" | "ver" | "dmg" | "fxel" | "aim" | "buff";
+interface BrowseState { type: string; el: string; cost: string; energy: string; tag: string; mech: string; obtain: string; ver: string; dmg: string; fxel: string; aim: string; buff: string; sort: string; dir: number }
 /* ---------- 筛选维度注册表 ----------
    每个维度的全部行为都由这张表驱动：取值、放行判定、分面计数、hash 编解码、
    展开态行渲染、已激活 chips 标签。新增维度 = 表里加一条 + BrowseState 加一个键，
@@ -354,6 +362,7 @@ interface FilterDim {
   chipActive?: (v: string) => string;
   allTitle?: string;                       /* 「全部」chip 的悬浮说明 */
   row?: (st: BrowseState, facets: Facets) => string;
+  enc?: boolean;                           /* 值是中文：进 hash 时转义 */
 }
 const FILTER_DIMS: FilterDim[] = [
   {
@@ -386,7 +395,7 @@ const FILTER_DIMS: FilterDim[] = [
     chipActive: v => (v === "0" ? "无充能" : ENERGY_ICON + v),
   },
   {
-    key: "tag", letter: "g", label: "标签", double: true,
+    key: "tag", letter: "g", label: "标签", double: true, enc: true,
     values: x => x.tags.filter((t): t is string => !!t),
     vals: f => Object.entries(f.tag).sort((a, b) => b[1].n - a[1].n).map(([t]) => t),
   },
@@ -403,13 +412,56 @@ const FILTER_DIMS: FilterDim[] = [
     allTitle: "按效果文本归类的高频机制（curated 正则；角色牌不参与此维度）",
   },
   {
+    key: "obtain", letter: "o", label: "获取", double: true, enc: true,
+    value: x => x.obtainKind || null,
+    allTitle: "按获取方式筛选（角色邀约 / 酒馆挑战 / 初始牌组 / 商店 / 活动 / 等级奖励）",
+  },
+  {
     key: "ver", letter: "v", label: "版本", row: (st, facets) => verRow(st),
     value: x => x.ver || null,
   },
+  /* ---- 以下四个维度读构建期抽好的结构化字段（fx / aims / buff），运行时不再解析文本 ---- */
+  {
+    /* 伤害：单次最大伤害分三档；角色牌 = 全部技能的最大值 */
+    key: "dmg", letter: "x", label: "伤害", allCount: "sum",
+    value: x => { const d = x.fx?.d; return d == null ? null : d <= 2 ? "1" : d <= 4 ? "3" : "5"; },
+    vals: () => ["1", "3", "5"],
+    chipLabel: v => dmgLabel(v),
+    chipActive: v => "伤害 " + dmgLabel(v),
+    allTitle: "按单次最大伤害筛选（技能 / 效果文本里的确定数值，不含增伤与元素反应）",
+  },
+  {
+    /* 伤害类型：多值（一张牌可能物理 + 元素）；「物」= 物理，「穿透」= 穿透伤害 */
+    key: "fxel", letter: "l", label: "伤害类型", double: true, enc: true,
+    values: x => x.fx?.e || [],
+    vals: f => FX_TYPE_ORDER.filter(e => fcn(f.fxel, e)),
+    chipLabel: v => (CHAR_ELE_CODE[v] ? eleIcon(CHAR_ELE_CODE[v]) + ELE_ZH[CHAR_ELE_CODE[v]] : FX_TYPE_ZH[v] || v),
+    allTitle: "造成的伤害类型（含技能；多选维度，一张牌可同时属于多个类型）",
+  },
+  {
+    /* 目标：卡面「请选择…」的目标类别 */
+    key: "aim", letter: "j", label: "目标", double: true, enc: true,
+    values: x => x.aims || [],
+    allTitle: "需要选择的目标类别（我方角色 / 敌方角色 / 召唤物 / 支援牌）",
+  },
+  {
+    /* 状态类型：对局实体的类别（角色状态 / 队伍状态 / 召唤物 / 角色装备） */
+    key: "buff", letter: "k", label: "状态类型", double: true, enc: true,
+    value: x => x.buff?.category || null,
+    allTitle: "对局实体的类别（角色状态 / 阵营出战状态 / 召唤物 / 角色装备）",
+  },
 ];
+/* 伤害类型的展示顺序与译名（fx.e 里存的是单字段：物 / 冰 / … / 穿透） */
+const FX_TYPE_ORDER = ["物", "冰", "水", "火", "雷", "风", "岩", "草", "穿透"];
+const CHAR_ELE_CODE: Record<string, string> = {};
+for (const [code, zh] of Object.entries(ELE_ZH)) CHAR_ELE_CODE[zh] = code;
+const FX_TYPE_ZH: Record<string, string> = { 物: "物理", 穿透: "穿透" };
+/* 值是中文的维度在 hash 里需要转义（其余是枚举码，原样可读） */
+const ENC_KEYS = new Set<FilterKey>(FILTER_DIMS.filter(d => d.enc).map(d => d.key));
+const dmgLabel = (v: string): string => (v === "1" ? "1–2" : v === "3" ? "3–4" : "5+");
 /* 清空全部筛选维度（不动排序方向）。检索「范围」按钮与重置按钮共用。 */
 function emptyBrowseFilters(): Pick<BrowseState, FilterKey> {
-  return { type: "", el: "", cost: "", energy: "", tag: "", mech: "", ver: "" };
+  return { type: "", el: "", cost: "", energy: "", tag: "", mech: "", obtain: "", ver: "", dmg: "", fxel: "", aim: "", buff: "" };
 }
 const browseState: BrowseState = { ...emptyBrowseFilters(), sort: "name", dir: 1 };
 const BROWSE_DIMS: FacetDim[] = FILTER_DIMS.map(d => d.key) as FacetDim[];   /* 兼容旧名（键数组视图） */
@@ -452,6 +504,8 @@ function browseCmp(a, b, key, dir) {
   if (key === "name") return dir * nameCmp(a.name, b.name);   /* 数据层字典序索引：引号牌名按正文排序 */
   if (key === "id") return dir * (a.id - b.id);
   if (key === "ver") return dir * (verCmp(a.ver, b.ver) || nameCmp(a.name, b.name));
+  /* 样本热度：官方卡牌广场快照里含它的牌组数（同数按名称）；没有样本的沉底 */
+  if (key === "hot") return dir * ((popularityOf(b.id)?.decks || 0) - (popularityOf(a.id)?.decks || 0)) || nameCmp(a.name, b.name);
   /* cost：角色无骰子费用，按费用排序时固定沉到一端（升序在顶） */
   const va = a.kind === "char" ? -1 : a.dice * 100 + a.energyCost;
   const vb = b.kind === "char" ? -1 : b.dice * 100 + b.energyCost;
@@ -464,7 +518,7 @@ function browseCmp(a, b, key, dir) {
 /* 按「筛选状态 + 卡池版本」记忆结果：翻页/重渲染时不必重算 1480 条。
    data 的具体形状随用途不同（分面计数 / 可构筑拆分），因此用 unknown 并在取用处收窄。 */
 type FacetCell = { b: number; o: number; n: number };
-type FacetDim = "type" | "el" | "cost" | "energy" | "tag" | "mech" | "ver";
+type FacetDim = "type" | "el" | "cost" | "energy" | "tag" | "mech" | "obtain" | "ver" | "dmg" | "fxel" | "aim" | "buff";
 type Facets = Record<FacetDim, Record<string, FacetCell>>;
 interface BrowseSplit { all: PoolEntry[]; build: PoolEntry[]; other: PoolEntry[] }
 const _browseMemo: {
@@ -474,15 +528,56 @@ const _browseMemo: {
 } = { filter: { key: "", list: null }, facets: { key: "", data: null }, split: { key: "", data: null } };
 function browseStateKey(st = browseState) {
   return FILTER_DIMS.map(d => st[d.key]).concat([st.sort, String(st.dir)]).join("\u0001")
-    + "@" + poolVersion + (showFavsOnly ? "|f" : "");
+    + "@" + poolVersion + (showFavsOnly ? "|f" : "") + (showOwnedOnly ? "|o" : "") + (browseAsOf ? "|a" + browseAsOf : "");
+}
+/* 筛选之外的三条「模式」：收藏 / 拥有 / 截至版本。它们不在 FILTER_DIMS 里（不是
+   可枚举的维度），但同样决定「这一屏有哪些牌」——分面计数与关键词检索必须用同一条
+   判定，否则 chip 写 637、列表只剩 460。 */
+function browseExtraPass(x: PoolEntry): boolean {
+  if (showFavsOnly && !favs.has(x.id)) return false;
+  if (showOwnedOnly && !owned.has(x.id)) return false;
+  if (browseAsOf && !asOfIds(browseAsOf).has(x.id)) return false;
+  return true;
 }
 function browseFilter(st = browseState): PoolEntry[] {
   const key = browseStateKey(st);
   if (_browseMemo.filter.key === key) return _browseMemo.filter.list || [];
-  const list = pool.filter(x => passFilter(x, st) && (!showFavsOnly || favs.has(x.id))).sort((a, b) => browseCmp(a, b, st.sort, st.dir));
+  const list = pool.filter(x => passFilter(x, st) && browseExtraPass(x))
+    .sort((a, b) => browseCmp(a, b, st.sort, st.dir));
   _browseMemo.filter = { key, list };
   return list;
 }
+/* ---------- 截至版本（卡库的时间机器）----------
+   只列「在该版本已经存在」的条目；此后的平衡改动不在卡库里重写文本（那是详情页
+   版本选择器的职责，单条重建），但在该版本之后被调整过的牌会标一枚「旧版」角标。
+   存在性判定走 data/history 的 availableAt（与详情页同一口径），结果按版本记忆。 */
+let browseAsOf = "";
+const _asOfMemo: { ver: string; ids: Set<number> | null; changed: Set<number> } = { ver: "", ids: null, changed: new Set() };
+function asOfSets(ver: string): { ids: Set<number>; changed: Set<number> } {
+  if (_asOfMemo.ver === ver && _asOfMemo.ids) return { ids: _asOfMemo.ids, changed: _asOfMemo.changed };
+  const ids = new Set<number>();
+  for (const x of pool) if (availableAt(recordOfId(x.id), ver)) ids.add(x.id);
+  /* 该版本之后被调整过的记录：history.changes 的键就是记录 id */
+  const changed = new Set<number>();
+  const changes = historyData()?.changes || {};
+  for (const [id, list] of Object.entries(changes)) {
+    if ((list || []).some(c => versionCmp(c.v, ver) > 0)) changed.add(Number(id));
+  }
+  _asOfMemo.ver = ver; _asOfMemo.ids = ids; _asOfMemo.changed = changed;
+  return { ids, changed };
+}
+const asOfIds = (ver: string): Set<number> => asOfSets(ver).ids;
+const asOfChanged = (ver: string): Set<number> => asOfSets(ver).changed;
+/** 设置「截至版本」。persist=false 时只改当前这一屏（分享链接带来的视图不覆盖本机默认）。 */
+export function setBrowseAsOf(v: string): void {
+  /* 不落本机偏好：时间机器是「这一屏」的模式，记住它会让用户下次打开时平白少一大半牌，
+     却想不起是自己哪天开的。分享链接（#b=a=vX）仍然能把这一屏完整带给别人。 */
+  browseAsOf = v && versionCmp(v, "v0") > 0 ? v : "";
+}
+/* ---------- 拥有过滤：只看我游戏里已经拿到的牌 ----------
+   与收藏过滤同一交互（随链接走、不落本机偏好）；标记本身见 data/ownership。 */
+let showOwnedOnly = false;
+function setShowOwnedOnly(v: boolean) { showOwnedOnly = !!v; }
 /* ---------- 可构筑 / 不可构筑：卡库的分组 ----------
    判据只有「有没有分享 id」（构建期写进 record.share），不按类型再猜一次。
    卡库的用途是找构筑组件，把 800 多个对局实体（状态/召唤物/队伍状态）与历史
@@ -517,11 +612,13 @@ function browseSplit(st = browseState): BrowseSplit {
 /* 折叠分组（卡库与检索共用同一套外观）：标题里给数量与"为什么折叠" */
 function otherGroupHtml(list, open) {
   if (!list.length) return "";
+  /* 折叠组里若混着 PvE 魔物牌（它们也不可构筑），说明里点名——否则用户不知道魔物藏在哪 */
+  const enemyN = list.filter(x => x.enemy).length;
   return `<div class="nbgroup${open ? " open" : ""}" id="nbgroup">
     <button class="nbhead" data-nb="browse" aria-expanded="${open}">
       <span class="nbmark" aria-hidden="true">${open ? "▾" : "▸"}</span>
       <b>对局实体与历史变体</b><span class="nbn">${list.length}</span>
-      <small>由技能或卡牌效果在对局中生成，或为旧版本变体，不能加入牌组</small>
+      <small>${enemyN ? `含 ${enemyN} 张 PvE 魔物牌；` : ""}由技能或卡牌效果在对局中生成，或为旧版本变体，不能加入牌组</small>
       <span class="nbact">${open ? "收起" : "展开"}</span>
     </button>
     ${open ? `<div class="card-grid" id="nbg"></div><div class="bsentinel" id="nbsentinel"></div>` : ""}
@@ -535,7 +632,7 @@ function otherGroupHtml(list, open) {
 function facetCounts(st = browseState): Facets {
   const key = browseStateKey(st);
   if (_browseMemo.facets.key === key) return _browseMemo.facets.data!;
-  const out: Facets = { type: {}, el: {}, cost: {}, energy: {}, tag: {}, mech: {}, ver: {} };
+  const out: Facets = { type: {}, el: {}, cost: {}, energy: {}, tag: {}, mech: {}, obtain: {}, ver: {}, dmg: {}, fxel: {}, aim: {}, buff: {} };
   const bump = (dim: FacetDim, k: string, build: boolean) => {
     const cell = out[dim][k] || (out[dim][k] = { b: 0, o: 0, n: 0 });
     if (build) cell.b++; else cell.o++;
@@ -544,7 +641,7 @@ function facetCounts(st = browseState): Facets {
   for (const d of FILTER_DIMS) {
     const st2 = { ...st, [d.key]: "" };
     for (const x of pool) {
-      if (!passFilter(x, st2)) continue;
+      if (!passFilter(x, st2) || !browseExtraPass(x)) continue;
       const build = isBuildableEntry(x);
       if (d.values) { for (const k of d.values(x)) if (k) bump(d.key as FacetDim, k, build); continue; }
       const k = d.value!(x);
@@ -564,12 +661,14 @@ function browseHash(st = browseState) {
   for (const d of FILTER_DIMS) {
     const v = st[d.key];
     /* if (v) 而非 !== ""：容忍测试传入的缺维度部分状态（undefined 不入 hash） */
-    if (v) p.push(d.letter + "=" + (d.key === "tag" ? encodeURIComponent(v) : v));
+    if (v) p.push(d.letter + "=" + (ENC_KEYS.has(d.key) ? encodeURIComponent(v) : v));
   }
   if (st.sort !== "name") p.push("s=" + st.sort);
   if (st.dir !== 1) p.push("d=-1");
   if (showUnbuildable) p.push("u=1");
   if (showFavsOnly) p.push("f=1");
+  if (showOwnedOnly) p.push("w=1");
+  if (browseAsOf) p.push("a=" + browseAsOf);
   if (searchState.q) p.push("q=" + encodeURIComponent(searchState.q));
   return p.length ? "#b=" + p.join(",") : "";
 }
@@ -579,7 +678,7 @@ function browseHash(st = browseState) {
    routeHash 先整体解码过一次再传进来，参数又解码一次——q 里出现字面 % 就 URIError）。
    维度参数的字母由 FILTER_DIMS 的 letter 定义，解码按同一张表反查。 */
 function parseBrowseHash(hash) {
-  const st = { ...emptyBrowseFilters(), sort: "name", dir: 1, u: false, f: false, q: undefined as string | undefined };
+  const st = { ...emptyBrowseFilters(), sort: "name", dir: 1, u: false, f: false, w: false, a: "", q: undefined as string | undefined };
   const byLetter = new Map(FILTER_DIMS.map(d => [d.letter, d]));
   const m = String(hash || "").match(/^#?b=(.*)$/);
   if (!m) return null;
@@ -590,11 +689,13 @@ function parseBrowseHash(hash) {
     if (i < 0) continue;
     const k = kv.slice(0, i), v = kv.slice(i + 1);
     const d = byLetter.get(k);
-    if (d) st[d.key] = d.key === "tag" ? dec(v) : v;
+    if (d) st[d.key] = ENC_KEYS.has(d.key) ? dec(v) : v;
     else if (k === "s") st.sort = v;
     else if (k === "d") st.dir = -1;
     else if (k === "u") st.u = v === "1" || v === "on" || v === "true";
     else if (k === "f") st.f = v === "1" || v === "on" || v === "true";
+    else if (k === "w") st.w = v === "1" || v === "on" || v === "true";
+    else if (k === "a") st.a = v;
     else if (k === "q") st.q = dec(v);
   }
   return st;
@@ -624,19 +725,40 @@ function browseTile(x, inGroup) {
   const add = x.share != null ? `<button class="addbtn" data-add="${x.id}" title="加入当前牌组">${ICON_PLUS}</button>` : "";
   const qty = x.kind === "card" ? (draft.cards.get(x.id) || 0) : 0;
   const qtyBadge = qty ? `<span class="qcnt${qty >= copyLimit(x.id) ? " max" : ""}" title="当前牌组已加入 ${qty}/${copyLimit(x.id)} 张">×${qty}</span>` : "";
-  const meta = x.kind === "char"
+  /* 魔物牌：角色形状的 PvE 资料，标签写「魔物」而不是泛泛的「不可构筑」 */
+  const enemy = !!x.enemy;
+  const meta = enemy
+    ? `<span class="vwarn enemy">魔物</span>${eleIcon(x.element)} ${esc(ELE_ZH[x.element] || "")} · 生命 ${x.hp} · <span class="en-inline" title="充能 ${x.energy}">${ENERGY_ICON}${x.energy}</span>`
+    : x.kind === "char"
     ? `${eleIcon(x.element)} ${esc(ELE_ZH[x.element] || "")} · 生命 ${x.hp} · <span class="en-inline" title="充能 ${x.energy}">${ENERGY_ICON}${x.energy}</span>`
     : `${x.element ? eleIcon(x.element) + " · " : ""}${esc(x.type)}${costText(x.playCost) ? " · " + esc(costText(x.playCost)) : ""}${x.related ? " · " + esc(x.related) : ""}`;
   /* 在「对局实体与历史变体」分组里不再逐个标「不可构筑」——标题已说明；
      只有角色变体（类型看不出不可构筑）保留一个短标记 */
-  const warn = x.share == null && (!inGroup || x.kind === "char")
+  const warn = enemy ? ""
+    : x.share == null && (!inGroup || x.kind === "char")
     ? `<span class="vwarn" title="对局实体或历史版本变体，不可加入构筑">${inGroup ? "变体" : "不可构筑"}</span>` : "";
+  /* 样本热度角标：官方卡牌广场快照里的出现率（≥8% 才标），不是胜率 */
+  const pop = popBadgeHtml(x.id);
+  /* 截至版本模式下，在该版本之后被调整过的牌标「旧版」——点进详情即是当时的文本 */
+  const old = browseAsOf && asOfChanged(browseAsOf).has(x.id) ? `<span class="vwarn asof" title="此牌在 ${esc(browseAsOf)} 之后有过调整">旧版</span>` : "";
+  const own = isOwnedMark(x.id);
   return `<div class="tile stile btile" data-id="${x.id}" tabindex="0" title="点击查看详情">
     <div class="imgbox"${elCol ? ` style="border-left-color:${elCol}"` : ""}>
       ${cardArtHtml(x.id, { kind: "tile", alt: x.name })}
-      <div class="badges">${badges}</div>${add}<button class="favbtn${isFav(x.id) ? " on" : ""}" data-fav="${x.id}" aria-pressed="${isFav(x.id)}" title="${isFav(x.id) ? "取消收藏" : "收藏"}">${ICON_STAR}</button>${qtyBadge}${cmpBtnHtml(x.id)}${isCore(x.id) ? '<span class="core-badge" title="当前牌组的核心牌">核</span>' : ""}</div>
-    <div class="tname">${esc(x.name)}${warn}</div>
-    <div class="tmeta">${meta}${x.ver ? " · " + esc(x.ver) : ""}</div></div>`;
+      <div class="badges">${own}${badges}</div>${add}<button class="favbtn${isFav(x.id) ? " on" : ""}" data-fav="${x.id}" aria-pressed="${isFav(x.id)}" title="${isFav(x.id) ? "取消收藏" : "收藏"}">${ICON_STAR}</button>${qtyBadge}${cmpBtnHtml(x.id)}${isCore(x.id) ? '<span class="core-badge" title="当前牌组的核心牌">核</span>' : ""}</div>
+    <div class="tname">${esc(x.name)}${warn}${old}</div>
+    <div class="tmeta">${meta}${x.ver ? " · " + esc(x.ver) : ""}${pop}</div></div>`;
+}
+/* 样本热度角标：出现率 ≥ 8% 才出（低于这个数在 937 套样本里没有区分度） */
+function popBadgeHtml(id: number): string {
+  const p = popularityOf(id);
+  if (!p || p.pct < 8) return "";
+  const m = squareMeta();
+  return `<span class="pop" title="样本热度：${m?.n || 0} 套官方广场牌组里有 ${p.decks} 套带它（${p.pct}%）；快照 ${m?.at || ""}，非胜率">${p.pct}%</span>`;
+}
+/* 「已拥有」标记：只在标记过拥有时显示，未拥有的不逐个打勾 */
+function isOwnedMark(id: number): string {
+  return owned.size && isOwned(id) ? `<span class="ownmark" title="已拥有">✓</span>` : "";
 }
 /* 数量徽标就地更新：加牌 / 减牌后不重绘整页（会丢滚动位置），只改已渲染的瓦片 */
 function syncTileQty() {
@@ -688,15 +810,19 @@ function dimChipRow(d: FilterDim, st: BrowseState, facets: Facets): string {
   return `<div class="bg-row"><span class="bg-label">${d.label}</span><div class="bg-chips">${row}</div></div>`;
 }
 function verRow(st: BrowseState): string {
-  const verSel = `<select class="bg-sel" data-bg="ver" title="按版本筛选"><option value="">全部版本</option>` +
+  const verSel = `<select class="bg-sel" data-bg="ver" title="按引入版本筛选"><option value="">全部版本</option>` +
     poolStats.versions.map(v => `<option${st.ver === v ? " selected" : ""}>${esc(v)}</option>`).join("") + `</select>`;
-  return `<div class="bg-row bg-ctrl"><span class="bg-label">版本</span>${verSel}</div>`;
+  /* 截至版本（时间机器）：与「按引入版本筛选」是两件事——前者回答「当时有什么牌」 */
+  const asOfSel = `<select class="bg-sel" data-basof title="时间机器：只列截至该版本已经存在的牌；之后被调整过的标「旧版」"><option value="">截至 · 最新</option>` +
+    historyVersions().slice().reverse().map(v => `<option value="${esc(v)}"${browseAsOf === v ? " selected" : ""}>截至 ${esc(v)}</option>`).join("") + `</select>`;
+  return `<div class="bg-row bg-ctrl"><span class="bg-label">版本</span>${verSel}${asOfSel}</div>`;
 }
 function browseBarHtml(st: BrowseState, facets: Facets) {
   const sortSel = `<select class="bg-sel" data-bs="sort" title="排序方式">
       <option value="name"${st.sort === "name" ? " selected" : ""}>按名称</option>
       <option value="cost"${st.sort === "cost" ? " selected" : ""}>按费用</option>
       <option value="ver"${st.sort === "ver" ? " selected" : ""}>按版本</option>
+      <option value="hot"${st.sort === "hot" ? " selected" : ""}>按样本热度</option>
       <option value="id"${st.sort === "id" ? " selected" : ""}>按编号</option></select>`;
   const dirBtn = `<button class="bg-dir" data-bdir="1" title="${st.dir < 0 ? "当前降序，点击升序" : "当前升序，点击降序"}">${st.dir < 0 ? "↑" : "↓"}</button>`;
   const activeCount = FILTER_DIMS.filter(d => st[d.key] !== "").length;
@@ -708,10 +834,16 @@ function browseBarHtml(st: BrowseState, facets: Facets) {
       title="把对局中生成的状态 / 召唤物与历史版本变体也平铺进来（默认收进底部分组）">显示不可构筑<i class="sw" aria-hidden="true"></i></button>`;
   const favSwitch = `<button class="bg-sw${showFavsOnly ? " on" : ""}" data-bfav="1" role="switch" aria-checked="${showFavsOnly}"
       title="只看收藏的卡牌（星标在卡块右上角与详情页）">${ICON_STAR} 收藏</button>`;
+  const ownSwitch = `<button class="bg-sw${showOwnedOnly ? " on" : ""}" data-bown="1" role="switch" aria-checked="${showOwnedOnly}"
+      title="只看游戏里已拿到的牌（在详情页点「拥有」标记；配合牌组医生的缺卡清单）">拥有</button>`;
+  /* 截至版本生效时给一行说明：它是模式而不是筛选 chip，用户需要知道「为什么牌变少了」 */
+  const asOfBar = browseAsOf
+    ? `<div class="bg-row bg-asof"><span class="asof-ico" aria-hidden="true">◷</span>时间机器：只列截至 <b>${esc(browseAsOf)}</b> 已存在的牌，之后调整过的标「旧版」；旧文本在详情页查看<button class="slink" data-basof-clear="1">回到最新</button></div>`
+    : "";
   const top = `<div class="bg-row bg-top">${toggle}
       ${browseExpanded ? "" : `<div class="bg-chips">${activeBrowseChips(st)}</div>`}
-      ${reset}<span class="bg-label">排序</span>${sortSel}${dirBtn}${ubSwitch}${favSwitch}
-      <span class="bg-count"></span></div>`;
+      ${reset}<span class="bg-label">排序</span>${sortSel}${dirBtn}${ubSwitch}${favSwitch}${ownSwitch}
+      <span class="bg-count"></span></div>${asOfBar}`;
   /* 展开态：注册表逐维出各行（激活态由 chip 高亮表示，无需再重复 chips） */
   const rows = browseExpanded ? FILTER_DIMS.map(d => (d.row ? d.row(st, facets) : dimChipRow(d, st, facets))).join("") : "";
   return `<div class="browse-bar">${top}${rows}</div>`;
@@ -743,7 +875,6 @@ function renderBrowseResults() {
   if (searchState.q.trim()) {
     if (dataReady) {
       searchState.results = searchCards(searchState.q, { corpus: split.all });
-      searchState.corpusKey = corpusKey();
     }
     box.classList.remove("no-build", "flat");
     box.innerHTML = browseSearchResultsHtml();
@@ -751,6 +882,13 @@ function renderBrowseResults() {
     return;
   }
   searchState.results = [];
+  /* 拥有过滤开着却一张都没标：给出口而不是一个空网格（否则像是卡库坏了） */
+  if (showOwnedOnly && !owned.size) {
+    box.classList.remove("no-build", "flat");
+    box.innerHTML = `<div class="empty-hint slim own-empty">还没有标记过「拥有」<br><small>在卡牌详情页点「拥有」标记游戏里已拿到的牌，或在牌组管理面板点「这套牌我都拥有」。</small></div>`;
+    updateBrowseCount(split.all.length);
+    return;
+  }
   /* 开关打开：全部平铺（不再分折叠组）；关闭：可构筑 + 底部分组 */
   const flat = showUnbuildable;
   const mainList = flat ? split.all : split.build;
@@ -774,16 +912,18 @@ function updateBrowseCount(n) {
   const box = $("view-browse");
   const cnt = box && box.querySelector ? box.querySelector(".bg-count") : null;
   if (!cnt) return;
+  /* 截至版本是模式而不是筛选：数字前面带上「截至 vX」，说明为什么牌变少了 */
+  const prefix = browseAsOf ? `截至 <b>${esc(browseAsOf)}</b> · ` : "";
   if (searchState.q.trim()) {
-    cnt.innerHTML = `命中 <b>${searchState.results.length}</b> 条${browseActive() ? `（筛选后 ${n} 张）` : ""}`;
+    cnt.innerHTML = `${prefix}命中 <b>${searchState.results.length}</b> 条${browseActive() ? `（筛选后 ${n} 张）` : ""}`;
     return;
   }
   const { build, other } = browseSplit();
   if (showUnbuildable) {
-    cnt.innerHTML = `共 <b>${build.length + other.length}</b> 张（可构筑 <b>${build.length}</b>　·　不可构筑 <b>${other.length}</b>）`;
+    cnt.innerHTML = `${prefix}共 <b>${build.length + other.length}</b> 张（可构筑 <b>${build.length}</b>　·　不可构筑 <b>${other.length}</b>）`;
     return;
   }
-  cnt.innerHTML = `可构筑 <b>${build.length}</b> 张`
+  cnt.innerHTML = `${prefix}可构筑 <b>${build.length}</b> 张`
     + (other.length ? `　·　另有 <b>${other.length}</b> 项不可构筑${nbOpen.browse ? "" : "（折叠）"}` : "")
     + (dirtyBrowse() ? `（全库 ${poolStats.total}）` : "");
 }
@@ -796,7 +936,9 @@ function browseVisibleIds() {
   const open = nbOpen.browse || build.length === 0;
   return (open ? build.concat(other) : build).map(x => x.id);
 }
-const dirtyBrowse = () => browseState.type || browseState.el || browseState.cost !== "" || browseState.energy !== "" || browseState.tag || browseState.ver || browseState.sort !== "name" || browseState.dir !== 1;
+/* 「当前不是全库」的判定：任一筛选维度 / 排序 / 截至版本 / 拥有过滤生效即算。
+   由注册表驱动——以前手写维度清单，漏了机制与获取两个维度（选了它们计数行却不标全库数）。 */
+const dirtyBrowse = () => FILTER_DIMS.some(d => browseState[d.key] !== "") || browseState.sort !== "name" || browseState.dir !== 1 || !!browseAsOf || showOwnedOnly;
 
 /* ---------- 分页网格：按页挂载 + 视口外卸载 ----------
    把 600~1480 张瓦片一次性铺满 DOM，代价是近两万节点、几百张已解码位图，滚动时每帧
@@ -1000,6 +1142,15 @@ $("view-browse").addEventListener("click", ev => {
     syncBrowseHash();
     return;
   }
+  /* 拥有过滤：只看游戏里已拿到的牌 */
+  if ((ev.target as HTMLElement).closest("[data-bown]")) {
+    setShowOwnedOnly(!showOwnedOnly);
+    if (showOwnedOnly && !owned.size) toast("还没有标记过「拥有」：在卡牌详情里点「拥有」");
+    renderBrowse();
+    syncBrowseHash();
+    return;
+  }
+  if ((ev.target as HTMLElement).closest("[data-basof-clear]")) { setBrowseAsOf(""); renderBrowse(); syncBrowseHash(); return; }
   /* 星标：就地更新按钮状态；收藏过滤开着时列表要即时反映（卡可能消失） */
   const favB = (ev.target as HTMLElement).closest("[data-fav]") as HTMLElement | null;
   if (favB) {
@@ -1034,7 +1185,11 @@ $("view-browse").addEventListener("click", ev => {
   const term = (ev.target as HTMLElement).closest("[data-term]");
   if (term) { openTermName(term.dataset.term); return; }
   const tile = (ev.target as HTMLElement).closest("[data-id]");
-  if (tile) showDetail(Number(tile.dataset.id));
+  if (tile) {
+    const id = Number(tile.dataset.id);
+    /* 时间机器模式下打开详情：直接落到同一版本（详情里看到的仍是当时的文本） */
+    if (browseAsOf) showDetailAt(id, undefined, browseAsOf); else showDetail(id);
+  }
 });
 function applyBrowseQuery(q: string) {
   const input = $<HTMLInputElement>("browseSearch");
@@ -1058,8 +1213,10 @@ $("view-browse").addEventListener("change", ev => {
     Object.assign(browseState, { [(sel.dataset.bg || "") as keyof BrowseState]: (sel as HTMLSelectElement).value });
     renderBrowse(); syncBrowseHash(); return;
   }
+  const asof = (ev.target as HTMLElement).closest("[data-basof]") as HTMLSelectElement | null;
+  if (asof) { setBrowseAsOf(asof.value); renderBrowse(); syncBrowseHash(); return; }
   const s = (ev.target as HTMLElement).closest("[data-bs]");
   if (s) { browseState.sort = (s as HTMLSelectElement).value; renderBrowse(); syncBrowseHash(); }
 });
 
-export { renderSummary, tileHtml, renderGrid, listFilter, listSort, sortVal, renderList, hlName, searchTile, browseSearchResultsHtml, browseState, FILTER_DIMS, BROWSE_DIMS, emptyBrowseFilters, BROWSE_PAGE, PAGE_KEEP, bPager, nbPager, viewH, viewTop, passFilter, browseCmp, _browseMemo, browseStateKey, browseFilter, isBuildableEntry, showUnbuildable, setShowUnbuildable, showFavsOnly, setShowFavsOnly, nbOpen, browseSplit, otherGroupHtml, facetCounts, fcn, browseHash, parseBrowseHash, syncBrowseHash, browseChip, sumCells, browseTile, syncTileQty, BROWSE_EXP_KEY, browseExpanded, activeBrowseChips, browseBarHtml, browseSearchHtml, renderBrowse, renderBrowseResults, updateBrowseCount, browseVisibleIds, dirtyBrowse, makePager, measureH, pagerPage, pagerFill, pagerSentinel, pagerGrow, pagerFillAhead, pagerSweep, appendBrowseTiles, appendOtherTiles, browseTick, hasIO, browseMaybeMore, browseIO, ioPagers, observeSentinel, unobserveSentinel, toggleNbGroup, applyBrowseQuery, clearBrowseQuery };
+export { renderSummary, tileHtml, renderGrid, listFilter, listSort, sortVal, renderList, hlName, searchTile, browseSearchResultsHtml, browseState, FILTER_DIMS, BROWSE_DIMS, emptyBrowseFilters, ENC_KEYS, FX_TYPE_ORDER, BROWSE_PAGE, PAGE_KEEP, bPager, nbPager, viewH, viewTop, passFilter, browseCmp, _browseMemo, browseStateKey, browseFilter, browseExtraPass, browseAsOf, asOfSets, showOwnedOnly, setShowOwnedOnly, popBadgeHtml, isBuildableEntry, showUnbuildable, setShowUnbuildable, showFavsOnly, setShowFavsOnly, nbOpen, browseSplit, otherGroupHtml, facetCounts, fcn, browseHash, parseBrowseHash, syncBrowseHash, browseChip, sumCells, browseTile, syncTileQty, BROWSE_EXP_KEY, browseExpanded, activeBrowseChips, browseBarHtml, browseSearchHtml, renderBrowse, renderBrowseResults, updateBrowseCount, browseVisibleIds, dirtyBrowse, makePager, measureH, pagerPage, pagerFill, pagerSentinel, pagerGrow, pagerFillAhead, pagerSweep, appendBrowseTiles, appendOtherTiles, browseTick, hasIO, browseMaybeMore, browseIO, ioPagers, observeSentinel, unobserveSentinel, toggleNbGroup, applyBrowseQuery, clearBrowseQuery };

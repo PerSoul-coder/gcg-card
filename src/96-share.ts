@@ -10,7 +10,7 @@
    的 IM 直接载体——卡面 + 费用/属性 + 依赖徽标 + 效果全文（角色按技能分节）
    + #card= 深链。高度取决于文本量，因此测量函数作为参数注入布局纯函数
    （生产传 ctx.measureText，测试传伪等宽），换行在布局层算好、绘制层只画。 */
-import { imgFull } from "./core/resources";
+import { imgFull, rawIcon, dmgEleZh } from "./core/resources";
 import { loadImages } from "./core/image";
 import { keyIdOf, recordOfId } from "./data/records";
 import { backlinks } from "./50-backlinks";
@@ -57,12 +57,18 @@ export interface ShareLayout {
   footLineY: number;                    /* 页脚分隔线 */
   charCells: ShareCell[];
   cardCells: ShareCell[];
+  /* v3：分享码二维码（角色行右端；只有给了页面地址才画）与页头版本徽标 */
+  qr: ShareBox | null;
+  link: string | null;
+  verBadge: ShareBox;
+  version: string;
+  valid: boolean;                       /* 3 角色 + 30 张行动牌 */
 }
 
 /* ---------- 布局（纯函数）：全部坐标在这里算好，canvas 层只管画 ---------- */
 export function shareImageLayout(
   cur: ParsedDeck,
-  opts: { name?: string | null; note?: string | null; core?: number[] } = {},
+  opts: { name?: string | null; note?: string | null; core?: number[]; href?: string | null; version?: string | null } = {},
 ): ShareLayout {
   const W = 1080, M = 48, GAP = 16;
   const cards = cur.order.flatMap(t => cur.groups[t]);
@@ -80,7 +86,12 @@ export function shareImageLayout(
   const footLineY = gridTop + gridH + 30;
   const H = Math.round(footLineY + 52);
   const charsEnd = M + chars.length * charW + Math.max(0, chars.length - 1) * GAP;
-  const curveBox: ShareBox = { x: charsEnd + 40, y: bandY, w: W - M - (charsEnd + 40), h: charH };
+  /* 二维码：图被转发到没法复制文字的地方（群聊 / 相册）也能扫码导入。
+     它占用角色行右端，费用分布块相应让出这一段宽度。 */
+  const QR = 124;
+  const link = opts.href ? opts.href.split("#")[0] + "#" + cur.code : null;
+  const qr: ShareBox | null = link ? { x: W - M - QR, y: bandY + Math.round((charH - QR) / 2) - 10, w: QR, h: QR } : null;
+  const curveBox: ShareBox = { x: charsEnd + 40, y: bandY, w: W - M - (charsEnd + 40) - (qr ? QR + 28 : 0), h: charH };
   const buckets = [0, 0, 0, 0, 0, 0];
   for (const x of cards) buckets[Math.min(x.dice, 5)] += x.count;
   const charCells: ShareCell[] = chars.map((c, i) => ({
@@ -91,6 +102,10 @@ export function shareImageLayout(
     const r = Math.floor(i / perRow), col = i % perRow;
     return { id: x.id, count: x.count, w: tw, h: th, x: Math.round(M + col * (tw + GAP)), y: Math.round(gridTop + r * (th + GAP)), core: coreSet.has(x.id) || undefined };
   });
+  /* 版本徽标：紧跟页头标题右侧（标题「七圣召唤 · 牌组分享」22px 粗体约 198px 宽） */
+  const version = opts.version || "";
+  const verBadge: ShareBox = { x: 48 + 214, y: 29, w: Math.round(26 + version.length * 7.2), h: 24 };
+  const total = cards.reduce((a, c) => a + c.count, 0);
   return {
     width: W, height: H,
     title: "七圣召唤 · 牌组分享",
@@ -100,6 +115,8 @@ export function shareImageLayout(
     curve: buckets,
     headLineY, curveBox, gridLabelY, footLineY,
     charCells, cardCells,
+    qr, link, verBadge, version,
+    valid: chars.length === 3 && total === 30,
   };
 }
 
@@ -291,7 +308,7 @@ function drawCurve(ctx: CanvasRenderingContext2D, buckets: number[], box: ShareB
     ctx.fillText(i === 5 ? "5+" : String(i), cx, box.y + box.h - 6);
   }
 }
-export async function renderShareCanvas(cur: ParsedDeck, opts: { name?: string | null; note?: string | null; core?: number[] } = {}): Promise<HTMLCanvasElement> {
+export async function renderShareCanvas(cur: ParsedDeck, opts: { name?: string | null; note?: string | null; core?: number[]; href?: string | null; version?: string | null } = {}): Promise<HTMLCanvasElement> {
   syncSharePalette();
   const L = shareImageLayout(cur, opts);
   const SCALE = 2;
@@ -309,6 +326,19 @@ export async function renderShareCanvas(cur: ParsedDeck, opts: { name?: string |
   ctx.fillStyle = C.gold;
   ctx.font = "bold 22px sans-serif";
   ctx.fillText(L.title, 48, 48);
+  /* v3 版本徽标：这副牌按哪个数据版本校验（牌面 / 文本随时在改，图得说清自己的时点） */
+  if (L.version) {
+    const b = L.verBadge;
+    roundRect(ctx, b.x, b.y, b.w, b.h, 12);
+    ctx.fillStyle = C.goldBar;
+    ctx.fill();
+    ctx.strokeStyle = C.goldEdge;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = C.gold;
+    ctx.font = "12px sans-serif";
+    ctx.fillText(`数据 ${L.version}`, b.x + 12, b.y + 16.5);
+  }
   ctx.fillStyle = C.text;
   ctx.font = "16px sans-serif";
   ctx.fillText(cur.chars.map(c => c.name).join(" / "), 48, 72);
@@ -330,6 +360,15 @@ export async function renderShareCanvas(cur: ParsedDeck, opts: { name?: string |
   const charImgs = await loadImages(L.charCells.map(c => imgFull(c.id)));
   L.charCells.forEach((c, i) => drawCellImage(ctx, charImgs[i], c));
   drawCurve(ctx, L.curve, L.curveBox);
+  /* 分享码二维码（角色行右端）：扫码 = 本页地址 + #分享码，打开即解析 */
+  if (L.qr) {
+    drawQr(ctx, L.link!, L.qr.x, L.qr.y, L.qr.w);
+    ctx.fillStyle = C.dim;
+    ctx.font = "12px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(L.valid ? "扫码导入这套牌组" : "扫码查看（牌组未凑齐）", L.qr.x + L.qr.w / 2, L.qr.y + L.qr.h + 18);
+  }
   /* 行动牌网格 */
   const cardImgs = await loadImages(L.cardCells.map(c => imgFull(c.id)));
   ctx.textAlign = "left";
@@ -375,7 +414,7 @@ export function wrapText(text: string, font: string, maxWidth: number, measure: 
   return out;
 }
 export interface CardSideBlock { label: string; lines: string[]; y: number; dim?: boolean; hint?: string }
-export interface CardEffectBlock { head: string | null; lines: string[]; y: number; dim?: boolean }
+export interface CardEffectBlock { head: string | null; lines: string[]; y: number; dim?: boolean; icon?: string | null; dmg?: string }
 /** 卡面框高度随图片天然比例（与详情 .dimg 的 height:auto 同语义——应用里所有
     「看牌」场景都不拉伸）；无图 / 尺寸异常回落 420:720 卡壳比例（.noart 同语义）。 */
 export function cardArtSize(img: { naturalWidth: number; naturalHeight: number } | null, w = 260): { w: number; h: number } {
@@ -425,6 +464,13 @@ export function cardShareLayout(
   const costStr = costText(rec.stats.cost);
   if (costStr) pushSide("费用", costStr, F.body);
   if (rec.stats.hp != null) pushSide("属性", `生命 ${rec.stats.hp} · 充能 ${rec.stats.maxEnergy ?? 0}`, F.body);
+  /* v3：称号（角色）与获取方式（可构筑的牌）——「这张牌上哪拿」是转发图里最常被追问的一条 */
+  if (rec.storyTitle) pushSide("", `「${rec.storyTitle}」`, F.small, true);
+  if (rec.share != null && rec.obtain?.length) pushSide("获取方式", rec.obtain.join("；"), F.body, false, rec.obtainKind || undefined);
+  /* 效果摘要：构建期从文本里抽的确定数值（不含增伤与反应） */
+  const fx = rec.fx;
+  const fxParts = [fx?.d ? `峰值伤害 ${fx.d}${fx.e?.length ? "（" + fx.e.join("/") + "）" : ""}` : "", fx?.h ? `治疗 ${fx.h}` : "", fx?.s ? `护盾 ${fx.s}` : ""].filter(Boolean);
+  if (fxParts.length) pushSide("效果摘要", fxParts.join(" · "), F.body, false, "牌面数值");
   if (rec.englishName && rec.englishName !== rec.name) pushSide("", rec.englishName, F.small, true);
   /* story（语音/flavor）：详情 dstory 位（meta 之后）——导出同为 dim 引文紧跟身份行 */
   if (rec.desc.story.trim()) pushSide("", rec.desc.story.trim(), F.small, true);
@@ -438,7 +484,8 @@ export function cardShareLayout(
     for (const sk of skillsOf(keyIdOf(rec.key))) {
       const head = sk.name + (costText(sk.cost) ? `　${costText(sk.cost)}` : "");
       const lines = wrapText(sk.effect || "", F.body, sideW, measure);
-      effectBlocks.push({ head, lines, y: sy });
+      /* v3：技能图标与基础伤害（图标来自数据源的 raw 图，CORS 失败时自动省略） */
+      effectBlocks.push({ head, lines, y: sy, icon: sk.icon || null, dmg: sk.damage ? sk.damage.values.join("/") + dmgEleZh(sk.damage.element) : undefined });
       sy += (head ? 36 : 22) + lines.length * 22 + 8;
     }
   };
@@ -576,17 +623,36 @@ export async function renderCardShareCanvas(rec: GcgRecord, opts: { href?: strin
     ctx.font = "14px sans-serif";
     b.lines.forEach((ln, i) => ctx.fillText(ln, L.sideX, b.y + 36 + i * 22));
   }
-  for (const b of L.effectBlocks) {
+  /* 技能图标（v3）：数据源 raw 图，和卡面同一图源（CORS 已开）；取不到就不画，节头照常 */
+  const iconJobs = L.effectBlocks.map((b, i) => ({ i, url: b.icon ? rawIcon(b.icon) : "" })).filter(j => !!j.url);
+  const iconImgs = iconJobs.length ? await loadImages(iconJobs.map(j => j.url)) : [];
+  const iconOf = new Map<number, HTMLImageElement | null>();
+  iconJobs.forEach((j, k) => iconOf.set(j.i, iconImgs[k] || null));
+  L.effectBlocks.forEach((b, bi) => {
     if (b.head) {
+      const ic = iconOf.get(bi) || null;
+      const hx = L.sideX + (ic ? 24 : 0);
+      if (ic) ctx.drawImage(ic, L.sideX, b.y - 1, 20, 20);
       ctx.fillStyle = C.gold;
       ctx.font = "bold 14px sans-serif";
-      ctx.fillText(b.head, L.sideX, b.y + 14);
+      ctx.fillText(b.head, hx, b.y + 14);
+      /* 基础伤害徽标（节头右侧）：与技能行里的 skdmg 同义 */
+      if (b.dmg) {
+        const hw = ctx.measureText(b.head).width;
+        ctx.font = "bold 12px sans-serif";
+        const bw = ctx.measureText(b.dmg).width + 14;
+        ctx.fillStyle = C.goldBar;
+        roundRect(ctx, hx + hw + 10, b.y + 2, bw, 17, 8);
+        ctx.fill();
+        ctx.fillStyle = C.gold;
+        ctx.fillText(b.dmg, hx + hw + 17, b.y + 14.5);
+      }
     }
     ctx.fillStyle = b.dim ? C.dim : C.text;
     ctx.font = (b.dim ? "13px" : "14px") + " sans-serif";
     const first = b.y + (b.head ? 36 : 22);
     b.lines.forEach((ln, i) => ctx.fillText(ln, L.sideX, first + i * (b.dim ? 20 : 22)));
-  }
+  });
   if (L.qr) {
     drawQr(ctx, L.link!, L.qr.x, L.qr.y, L.qr.w);
     ctx.fillStyle = C.dim;

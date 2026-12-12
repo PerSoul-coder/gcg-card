@@ -131,6 +131,172 @@ const ENT = dataOf(readJson("gi-data/entities.json"));
 const KW = dataOf(readJson("gi-data/keywords.json"));
 const EXTRA = readJson("gi-data/concepts-extra.json");
 
+/* ---------- 4.5 本地 genshin-db TCG（MIT，零网络） ----------
+ * 项目早就 vendored 了这 10 个目录，但此前只用了 concepts-extra。这里按 id 读入，
+ * 用于补：获取方式 source、角色/卡牌称号、技能 basedamage、状态/召唤物计数类型、
+ * 卡背/牌盒、规则、关键词、等级奖励。所有字段都是构建期一次性读取。 */
+const GDB_DIR = path.join(ROOT, "vendor/genshin-db-data/genshin-db-main/src/data/ChineseSimplified");
+function readGdbDir(name) {
+  const dir = path.join(GDB_DIR, name);
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  for (const f of fs.readdirSync(dir)) {
+    if (!f.endsWith(".json")) continue;
+    try { out.push(JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"))); } catch (e) {}
+  }
+  return out;
+}
+const GDB_CHAR = readGdbDir("tcgcharactercards");
+const GDB_ACTION = readGdbDir("tcgactioncards");
+const GDB_ENEMY = readGdbDir("tcgenemycards");
+const GDB_STATUS = readGdbDir("tcgstatuseffects");
+const GDB_SUMMON = readGdbDir("tcgsummons");
+const GDB_CARD_BACKS = readGdbDir("tcgcardbacks");
+const GDB_CARD_BOXES = readGdbDir("tcgcardboxes");
+const GDB_LEVEL_REWARDS = readGdbDir("tcglevelrewards");
+const GDB_RULES = readGdbDir("tcgdetailedrules");
+const gdbMap = list => new Map(list.map(x => [Number(x.id), x]).filter(([id]) => Number.isFinite(id)));
+const GDB_CHAR_BY_ID = gdbMap(GDB_CHAR);
+const GDB_ACTION_BY_ID = gdbMap(GDB_ACTION);
+const GDB_ENEMY_BY_ID = gdbMap(GDB_ENEMY);
+const GDB_STATUS_BY_ID = gdbMap(GDB_STATUS);
+const GDB_SUMMON_BY_ID = gdbMap(GDB_SUMMON);
+/* tcgkeywords 不读入：它只是概念补充库（gi-data/concepts-extra.json）的另一份导出，
+ * 相同内容已经作为术语记录进了 records。 */
+
+/* 获取方式的归一类别：界面筛选只认这几类，原文仍保留在 obtain[]。
+ * 判定顺序即优先级：一条获取方式可能同时提到「邀请」与「挑战目标」（角色邀约的固定措辞），
+ * 所以「酒馆挑战」只认这个词本身，不被泛化的「挑战」抢走；冒险挑战同理。 */
+function obtainKindOf(text) {
+  const s = String(text || "");
+  if (/牌手手册|牌手等级|等级奖励|熟练度/.test(s)) return "等级奖励";
+  if (/酒馆挑战/.test(s)) return "酒馆挑战";
+  if (/冒险挑战|大世界/.test(s)) return "冒险挑战";
+  if (/邀请|邀约/.test(s)) return "角色邀约";
+  if (/初始|起始|预组/.test(s)) return "初始获得";
+  if (/商店|购买|特许券|神秘匣子/.test(s)) return "卡牌商店";
+  if (/活动|赛事|版本|限时/.test(s)) return "活动";
+  return "其他";
+}
+function targetsOf(list) {
+  return (list || [])
+    .filter(t => t && t.type)
+    .map(t => ({ type: String(t.type), camp: String(t.camp || ""), tags: Array.isArray(t.tags) ? t.tags : [], hint: String(t.hintText || t.rawHintText || "") }));
+}
+function buffOf(e) {
+  const b = {
+    type: e.buffType || null,
+    persist: e.persistEffectType || null,
+    hint: e.hintType || null,
+    tokenName: e.shownTokenName || null,
+    icon: e.buffIcon || null,
+  };
+  return Object.values(b).some(Boolean) ? b : undefined;
+}
+function damageOf(keyMap) {
+  if (!keyMap || typeof keyMap !== "object") return undefined;
+  const values = Object.keys(keyMap)
+    .filter(k => /^D__KEY__DAMAGE(?:_\d+)?$/.test(k))
+    .map(k => Number(keyMap[k]))
+    .filter(Number.isFinite);
+  if (!values.length) return undefined;
+  const rawEl = String(keyMap.D__KEY__ELEMENT || "");
+  const element = rawEl ? rawEl.replace("GCG_ELEMENT_", "") : "";
+  return { element, values };
+}
+function playTextOf(e) {
+  const t = String(e.playingDescription || "").trim();
+  const d = String(e.description || "").trim();
+  /* description 已经包含打出文本时不重复分节；只有两者语义确实不同才独立展示。 */
+  return t && t !== d && !d.includes(t) ? t : undefined;
+}
+function dynamicTextOf(e) {
+  const t = String(e.dynamicDescription || "").trim();
+  const d = String(e.description || "").trim();
+  return t && t !== d && !d.includes(t) ? t : undefined;
+}
+/* ---------- 效果摘要 / 目标类别（构建期从确定文本抽取一次） ----------
+ * 筛选、相似卡、牌组医生都要读「这张牌最多打几点、什么元素、治多少、套多少盾」。
+ * 文本规则是确定的（官方措辞实测：「造成 2 点冰元素伤害」「治疗我方出战角色 2 点」
+ * 「提供 / 获得 / 生成 1 点护盾」），在构建期抽一次写成 fx，比三处各自跑正则可靠，
+ * 也不会各处口径不一。fx = { d: 最大单次伤害, e: 伤害类型[], h: 最大治疗, s: 最大护盾 }。
+ * e 是单字段数组（物/冰/水/火/雷/风/岩/草/穿透），角色牌为全部技能的并集。 */
+const CN_NUM = { 一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+const numOf = s => (/^\d+$/.test(s) ? Number(s) : (s in CN_NUM ? CN_NUM[s] : NaN));
+const ELE_CHAR = { CRYO: "冰", HYDRO: "水", PYRO: "火", ELECTRO: "雷", ANEMO: "风", GEO: "岩", DENDRO: "草", PHYSIC: "物", PIERCING: "穿透" };
+const NUM = "(\\d+|[一二两三四五六七八九十]+)";
+const DMG_PHRASE_RE = /造成([^，。；、\n（）「」]{1,16}?)伤害/g;
+const POINT_RE = new RegExp(NUM + "点");
+/* 分句边界：治疗 / 护盾的宾语不会跨过这些符号，以此避免「治疗后：此牌累积 2 层」被读成治疗 2 点 */
+const CLAUSE = "，。；、\\n（）「」：:";
+const HEAL_RE = new RegExp("治疗(?![^" + CLAUSE + "]*?到)[^" + CLAUSE + "]{0,14}?" + NUM + "点(?![个层次回])", "g");
+const SHIELD_NUM_RE = new RegExp("(?:提供|获得|生成|附属)(?:至多)?" + NUM + "(?:点|层)[^" + CLAUSE + "]{0,6}?护盾", "g");
+const SHIELD_NAMED_RE = /(?:生成|附属)[\u4e00-\u9fa5]{1,8}护盾/g;
+function mergeFx(fx, add) {
+  if (!add) return fx;
+  const out = fx || {};
+  if (add.d != null) out.d = Math.max(out.d || 0, add.d);
+  if (add.h != null) out.h = Math.max(out.h || 0, add.h);
+  if (add.s != null) out.s = Math.max(out.s || 0, add.s);
+  if (add.e && add.e.length) out.e = [...new Set([...(out.e || []), ...add.e])];
+  return Object.keys(out).length ? out : undefined;
+}
+/** 一段效果文本里出现的全部「造成…伤害 / 治疗 / 护盾」数值。 */
+function fxOfText(text) {
+  let fx;
+  const t = String(text || "");
+  for (const m of t.matchAll(DMG_PHRASE_RE)) {
+    const n = POINT_RE.exec(m[1]);
+    if (!n) continue;
+    const el = /(冰|水|火|雷|风|岩|草)元素/.exec(m[1]);
+    const kind = el ? el[1] : /物理/.test(m[1]) ? "物" : /穿透/.test(m[1]) ? "穿透" : undefined;
+    fx = mergeFx(fx, { d: numOf(n[1]), e: kind ? [kind] : [] });
+  }
+  for (const m of t.matchAll(HEAL_RE)) fx = mergeFx(fx, { h: numOf(m[1]) });
+  for (const m of t.matchAll(SHIELD_NUM_RE)) fx = mergeFx(fx, { s: numOf(m[1]) });
+  /* 具名护盾（猫爪护盾 / 玉璋护盾…）不写点数：记 1 表示「有护盾」 */
+  if (SHIELD_NAMED_RE.test(t)) fx = mergeFx(fx, { s: 1 });
+  /* 有伤害却全程没标类型的（「造成 2 点伤害」）按物理计 */
+  if (fx && fx.d != null && !fx.e) fx.e = ["物"];
+  return fx;
+}
+/** 多段 fx 合并（取各字段最大值、类型并集）。 */
+function mergeAllFx(list) {
+  let fx;
+  for (const x of list) fx = mergeFx(fx, x);
+  return fx;
+}
+/** 技能的 fx：keyMap 的基础伤害优先（精确），再并上文本里抽到的其它分支。 */
+function fxOfSkill(skill, text) {
+  const dmg = damageOf(skill && skill.keyMap);
+  let fx = fxOfText(text);
+  if (dmg && dmg.values.length) {
+    const el = dmg.element ? (ELE_CHAR[dmg.element] || "") : "";
+    fx = mergeFx(fx, { d: Math.max(...dmg.values), e: el ? [el] : [] });
+  }
+  return fx;
+}
+/* 目标类别：卡面「请选择…」的目标提示归一成四个可筛选的值。 */
+function aimsOf(list) {
+  const out = new Set();
+  for (const t of list || []) {
+    if (t.type === "GCG_CARD_SUMMON") out.add("召唤物");
+    else if (t.type === "GCG_CARD_ASSIST") out.add("支援牌");
+    else if (t.type === "GCG_CARD_CHARACTER") out.add(t.camp === "ENEMY" ? "敌方角色" : "我方角色");
+  }
+  return out.size ? [...out] : undefined;
+}
+/* 读取 nonebot 社区别名表（构建期已落盘；缺失时静默跳过）。 */
+let ALIAS_BY_ID = new Map();
+try {
+  const p = path.join(ROOT, "gi-data/aliases.json");
+  if (fs.existsSync(p)) {
+    const raw = readJson("gi-data/aliases.json");
+    const list = Array.isArray(raw) ? raw : [];
+    ALIAS_BY_ID = new Map(list.map(x => [Number(x.id), (x.aliases || []).filter(Boolean)]).filter(([id]) => Number.isFinite(id)));
+  }
+} catch (e) { ALIAS_BY_ID = new Map(); }
+
 /* ---------- 5. 准备状态影子（构建期判定一次） ---------- */
 const shadowIds = new Set();
 const shadowBySkill = new Map();
@@ -330,17 +496,21 @@ for (const c of CHAR) {
     typeRaw: "GCG_CARD_CHARACTER", typeZh: "角色牌",
     desc: { effect: "", story: (c.storyText || "").trim(), rules: "" },
     linkable: !!(c.name && c.name.length >= 2),
-    art: { hasFace: !!c.cardFace, ref: c.cardFace ? c.id : null, kind: "char" },
+    art: { hasFace: !!c.cardFace, ref: c.cardFace ? c.id : null, kind: "char", icon: c.icon || undefined },
     stats: {
       cost: [], dice: -1, energy: 0,
       hp: c.hp ?? null, maxEnergy: c.maxEnergy ?? null,
       tags: (c.tags || []).map(T.tagZh).filter(Boolean), tagsRaw: c.tags || [],
       element: elemOfTags(c.tags),
     },
+    storyTitle: (c.storyTitle || "").trim() || undefined,
+    subElements: (c.subElements || []).length ? c.subElements : undefined,
     rel: { ownerKey: null, ownerName: null, ownerKind: null, relatedCharacterId: null, relatedCharacterKey: null },
-    flags: { deckable: c.shareId != null, poolable: true, shadow: false, mirror: false, test: false, entity: false },
+    flags: { deckable: c.shareId != null, poolable: true, shadow: false, mirror: false, test: false },
     share: c.shareId ?? null,
     reqs: NO_REQS,
+    /* 角色自身的伤害 / 治疗 / 护盾峰值来自它的全部技能（keyMap 基础伤害优先） */
+    fx: mergeAllFx((c.skills || []).map(x => fxOfSkill(x, skillEffectText(fixKeyTokens(String(x.description || x.rawDescription || ""), x.keyMap, siblingKeyMapsOf(c.skills, x, x.name)))))),
     searchText: corpusOf(c.name, c.englishName, [
       (c.storyText || "").trim(),
       ...(c.skills || []).map(x => `${x.name || ""}${fixKeyTokens(x.description || "", x.keyMap, siblingKeyMapsOf(c.skills, x, x.name))}`),
@@ -364,7 +534,11 @@ for (const c of CHAR) {
       typeRaw: s.type || "", typeZh: SKILL_TAG_ZH[s.type] || "技能",
       desc: { effect, story: "", rules: "" },
       linkable: s.name.length >= 2 && !!effect,
-      art: { hasFace: !!c.cardFace, ref: c.cardFace ? c.id : null, kind: "char" },
+      art: { hasFace: !!c.cardFace, ref: c.cardFace ? c.id : null, kind: "char", icon: s.icon || undefined },
+      targets: (s.targetList || []).length ? targetsOf(s.targetList) : undefined,
+      aims: aimsOf(s.targetList),
+      damage: damageOf(s.keyMap),
+      fx: fxOfSkill(s, effect),
       stats: {
         cost: Array.isArray(s.playCost) ? s.playCost : [],
         dice: diceCostOf(s.playCost), energy: energyCostOf(s.playCost),
@@ -375,7 +549,7 @@ for (const c of CHAR) {
         relatedCharacterId: c.id, relatedCharacterKey: key,
       },
       flags: {
-        deckable: false, poolable: false, shadow: false, mirror: false, test: false, entity: false,
+        deckable: false, poolable: false, shadow: false, mirror: false, test: false,
       },
       share: null, reqs: NO_REQS, searchText: "",
       version: c.sinceVersion || "",
@@ -393,17 +567,33 @@ for (const e of ENT) {
   const key = "card:" + e.id;
   const spec = T.typeSpecOf(e);
   const tags = e.tags || [];
+  const effect = fixRealname((e.description || "").trim(), e.relatedCharacterId ?? null);
+  /* 装备牌特技的效果摘要也要并入这张牌（特技造成的伤害算这张牌的） */
+  const ownSkillFx = (e.skills || []).map(x => fxOfSkill(x, fixKeyTokens(String(x.description || x.rawDescription || ""), x.keyMap, siblingKeyMapsOf(e.skills, x, x.name))));
   push({
     key, kind: "card", domain: spec.domain,
     name: e.name, englishName: e.englishName || "",
     aliases: aliasOf(e.name),
     typeRaw: e.type || "", typeZh: T.typeZhOf(e),
-    desc: { effect: fixRealname((e.description || "").trim(), e.relatedCharacterId ?? null), story: (e.storyText || "").trim(), rules: "" },
+    desc: {
+      effect,
+      story: (e.storyText || "").trim(),
+      rules: "",
+      play: playTextOf(e),
+      dynamic: dynamicTextOf(e),
+    },
     linkable: e.name.length >= 2 && !shadowIds.has(e.id),
     art: {
       hasFace: !!e.cardFace, ref: e.cardFace ? e.id : null,
       kind: e.cardFace ? "card" : (spec.domain === "field" ? (T.NO_ART_KIND?.[e.type] || "state") : "none"),
+      buffIcon: e.buffIcon || undefined,
     },
+    targets: (e.targetList || []).length ? targetsOf(e.targetList) : undefined,
+    aims: aimsOf(e.targetList),
+    buff: buffOf(e),
+    remainAfterDie: e.remainAfterDie || undefined,
+    storyTitle: (e.storyTitle || "").trim() || undefined,
+    fx: mergeAllFx([fxOfText(effect), ...ownSkillFx]),
     stats: {
       cost: e.playCost || [], dice: diceCostOf(e.playCost), energy: energyCostOf(e.playCost),
       hp: null, maxEnergy: null,
@@ -421,12 +611,11 @@ for (const e of ENT) {
       shadow: shadowIds.has(e.id),
       mirror: false,
       test: isTestCard(e),
-      entity: spec.domain === "field",
     },
     share: e.shareId ?? null,
     reqs: { deck: deckReqsOf(e), play: playRestrictionsOf(e) },
     searchText: corpusOf(e.name, e.englishName, [
-      fixRealname((e.description || "").trim(), e.relatedCharacterId ?? null),
+      effect,
       ...(e.skills || []).map(x => `${x.name || ""}${fixKeyTokens(x.description || "", x.keyMap, siblingKeyMapsOf(e.skills, x, x.name))}`),
     ]),
     version: e.sinceVersion || "",
@@ -448,7 +637,11 @@ for (const e of ENT) {
       typeRaw: s.type || "", typeZh: "特技",
       desc: { effect, story: "", rules: "" },
       linkable: s.name.length >= 2 && !!effect,
-      art: { hasFace: !!e.cardFace, ref: e.cardFace ? e.id : null, kind: e.cardFace ? "card" : "none" },
+      art: { hasFace: !!e.cardFace, ref: e.cardFace ? e.id : null, kind: e.cardFace ? "card" : "none", icon: s.icon || undefined },
+      targets: (s.targetList || []).length ? targetsOf(s.targetList) : undefined,
+      aims: aimsOf(s.targetList),
+      damage: damageOf(s.keyMap),
+      fx: fxOfSkill(s, effect),
       stats: {
         cost: Array.isArray(s.playCost) ? s.playCost : [],
         dice: diceCostOf(s.playCost), energy: energyCostOf(s.playCost),
@@ -460,7 +653,7 @@ for (const e of ENT) {
         relatedCharacterKey: e.relatedCharacterId != null ? "char:" + e.relatedCharacterId : null,
       },
       flags: {
-        deckable: false, poolable: false, shadow: false, mirror: false, test: isTestCard(e), entity: false,
+        deckable: false, poolable: false, shadow: false, mirror: false, test: isTestCard(e),
       },
       share: null, reqs: NO_REQS, searchText: "",
       version: e.sinceVersion || "",
@@ -468,6 +661,95 @@ for (const e of ENT) {
       prepared: false, prepareTurns: 0, stateId: null,
       altCount: 0, hidden: !!s.hidden,
     });
+  }
+}
+
+/* 7.2b PvE 魔物牌（genshin-db tcgenemycards）→ 角色牌形状的记录
+ * 数据源没有这类牌（它们不可构筑），但它们有完整的生命 / 充能 / 技能与费用，是「酒馆挑战 /
+ * 邀约对局要打谁」的资料。做成 kind=char 的记录可以直接复用角色详情、技能渲染、技能图鉴、
+ * 概念反链（「哪些魔物的技能用到了冻结」），只需一个独立类型 + flags.enemy 把它们与
+ * 可构筑角色区分开。牌面图数据源没有，取官方观测枢的头像图（仅展示）。
+ * id 是 4 位（3xxx–6xxx），与数据源的角色（1xxx / 2xxx）和卡牌（5–6 位）都不冲突。 */
+const HW_SNAPSHOT = readOptionalJson("gi-data/community/hoyowiki.json");
+const HW_ENTRIES = (HW_SNAPSHOT && Array.isArray(HW_SNAPSHOT.entries)) ? HW_SNAPSHOT.entries : [];
+const hwExact = new Map(), hwNorm = new Map();
+for (const e of HW_ENTRIES) {
+  if (!e.name) continue;
+  if (!hwExact.has(e.name)) hwExact.set(e.name, e);
+  const k = T.nameKey(e.name);
+  if (!hwNorm.has(k)) hwNorm.set(k, e);
+}
+const hwOf = name => hwExact.get(name) || hwNorm.get(T.nameKey(name)) || null;
+
+const ENEMY_TYPE = "GCG_CARD_MONSTER";
+const enemyCost = s => (s.playcost || []).map(p => ({ type: String(p.costtype || ""), count: Number(p.count) || 0 }));
+for (const m of GDB_ENEMY) {
+  if (!m.name || byKey.has("char:" + m.id)) continue;
+  const key = "char:" + m.id;
+  const hw = hwOf(m.name);
+  const skills = (m.skills || []).filter(s => s && s.name);
+  const skillTexts = skills.map(s => `${s.name}${String(s.description || "").trim()}`);
+  push({
+    key, kind: "char", domain: "enemy",
+    name: m.name, englishName: "",
+    aliases: aliasOf(m.name),
+    typeRaw: ENEMY_TYPE, typeZh: T.typeZhOf({ type: ENEMY_TYPE }),
+    desc: { effect: "", story: "", rules: "" },
+    linkable: false,
+    art: { hasFace: false, ref: null, kind: "char", ...(hw && hw.avatar ? { official: hw.avatar } : {}) },
+    stats: {
+      cost: [], dice: -1, energy: 0,
+      hp: m.hp ?? null, maxEnergy: m.maxenergy ?? null,
+      tags: (m.tagstext || []).map(x => String(x).trim()).filter(x => x && x !== "-"),
+      tagsRaw: m.tags || [],
+      element: elemOfTags(m.tags),
+    },
+    fx: mergeAllFx(skills.map(s => fxOfSkill({ keyMap: s.basedamage != null ? { D__KEY__DAMAGE: s.basedamage, D__KEY__ELEMENT: s.baseelement } : null }, s.description))),
+    obtain: hw && hw.obtain ? hw.obtain.split("\n").map(x => x.trim()).filter(Boolean) : undefined,
+    obtainKind: hw && hw.obtain ? obtainKindOf(hw.obtain) : undefined,
+    rel: { ownerKey: null, ownerName: null, ownerKind: null, relatedCharacterId: null, relatedCharacterKey: null },
+    flags: { deckable: false, poolable: true, shadow: false, mirror: false, test: false, enemy: true },
+    share: null, reqs: NO_REQS,
+    searchText: corpusOf(m.name, "", skillTexts),
+    /* 魔物牌没有版本史：它们不参与时间机器的 as-of 存在性判断 */
+    version: "", refs: [], source: "genshin-db",
+  });
+  for (const s of skills) {
+    const sk = "skill:char:" + m.id + ":" + s.id;
+    if (byKey.has(sk)) continue;
+    const effect = skillEffectText(String(s.description || "").trim());
+    const cost = enemyCost(s);
+    push({
+      key: sk, kind: "skill", domain: "skill",
+      name: s.name, englishName: "",
+      aliases: aliasOf(s.name),
+      typeRaw: s.typetag || "", typeZh: SKILL_TAG_ZH[s.typetag] || "技能",
+      desc: { effect, story: "", rules: "" },
+      linkable: s.name.length >= 2 && !!effect,
+      art: { hasFace: false, ref: null, kind: "char" },
+      damage: s.basedamage != null ? { element: String(s.baseelement || "").replace("GCG_ELEMENT_", ""), values: [Number(s.basedamage)] } : undefined,
+      fx: fxOfSkill({ keyMap: s.basedamage != null ? { D__KEY__DAMAGE: s.basedamage, D__KEY__ELEMENT: s.baseelement } : null }, effect),
+      stats: { cost, dice: diceCostOf(cost), energy: energyCostOf(cost), hp: null, maxEnergy: null, tags: [], tagsRaw: [], element: elemOfTags(m.tags) },
+      rel: { ownerKey: key, ownerName: m.name, ownerKind: "char", relatedCharacterId: m.id, relatedCharacterKey: key },
+      flags: { deckable: false, poolable: false, shadow: false, mirror: false, test: false },
+      share: null, reqs: NO_REQS, searchText: "",
+      version: "", refs: [], source: "genshin-db",
+      prepared: !!s.isPrepareSkill, prepareTurns: s.isPrepareSkill ? 1 : 0, stateId: null, altCount: 0, hidden: false,
+    });
+  }
+}
+/* 7.2c 魔物关联：观测枢魔物页的「相关敌人与魔物」（芒 / 荒、本体 / 分身）→ 对方魔物 id。
+ * 只收能对上本地魔物记录的名字；对不上的外链不进数据集。 */
+{
+  const enemyByName = new Map();
+  for (const m of GDB_ENEMY) if (m.name && !enemyByName.has(T.nameKey(m.name))) enemyByName.set(T.nameKey(m.name), m.id);
+  for (const m of GDB_ENEMY) {
+    const hw = hwOf(m.name);
+    const raw = hw && hw.links && hw.links["相关敌人与魔物"];
+    const ids = [...new Set((Array.isArray(raw) ? raw : []).map(l => enemyByName.get(T.nameKey(l && l.name))).filter(id => id != null && id !== m.id))];
+    if (!ids.length) continue;
+    const r = byKey.get("char:" + m.id);
+    if (r) r.rel.links = ids;
   }
 }
 
@@ -491,13 +773,12 @@ function termRecord({ key, name, desc, typeRaw, typeZh, source, art, rel, mirror
     art: art || { hasFace: false, ref: null, kind: "none" },
     stats: { cost: [], dice: -1, energy: 0, hp: null, maxEnergy: null, tags: [], tagsRaw: [], element: "" },
     rel: rel || { ownerKey: null, ownerName: null, ownerKind: null, relatedCharacterId: null, relatedCharacterKey: null },
-    flags: { deckable: false, poolable: false, shadow: false, mirror: !!mirror, dupIdentity: !!dupIdentity, test: false, entity: false },
+    flags: { deckable: false, poolable: false, shadow: false, mirror: !!mirror, dupIdentity: !!dupIdentity, test: false },
     share: null, reqs: NO_REQS, searchText: "",
     version: "", refs: [], source,
     ...(extra || {}),
   };
 }
-
 for (const k of KW) {
   if (!k.name || k.name.length < 2) continue;
   const desc = (k.description || "").trim();
@@ -612,6 +893,70 @@ for (const [name, info] of Object.entries(EXTRA)) {
 const kept = records.filter(r => !r.drop && !r.flags.test);   /* 测试牌不入数据（flags.test 由 7.2 的 isTestCard 标定） */
 records.length = 0;
 for (const r of kept) { delete r.drop; byKey.set(r.key, r); records.push(r); }
+
+/* 7.5b genshin-db 回填：获取方式 / 称号 / 技能基础伤害 / 状态计数类型 / 社区别名。
+ * 只补空字段，不覆盖 piovium 的主数据；全部按 id 对齐（两源同 id 源）。 */
+const keyIdOf = key => Number(String(key).slice(String(key).indexOf(":") + 1));
+for (const r of records) {
+  const id = keyIdOf(r.key);
+  if (!Number.isFinite(id)) continue;
+  if (r.kind === "char" || r.kind === "card") {
+    const g = (r.kind === "char" ? GDB_CHAR_BY_ID.get(id) : null) || GDB_ACTION_BY_ID.get(id) || GDB_ENEMY_BY_ID.get(id);
+    if (g) {
+      if (g.source && !r.obtain) { r.obtain = [g.source]; r.obtainKind = obtainKindOf(g.source); }
+      if (g.storytitle && !r.storyTitle) r.storyTitle = g.storytitle;
+    }
+    const nick = ALIAS_BY_ID.get(id);
+    if (nick && nick.length) r.aliases = { ...r.aliases, nick: [...new Set(nick)] };
+  }
+  if (r.kind === "card") {
+    const st = GDB_STATUS_BY_ID.get(id) || GDB_SUMMON_BY_ID.get(id);
+    if (st) {
+      const category = st.statustypetext || st.cardtypetext || null;
+      const counting = st.countingtype || st.tokentype || null;
+      if (category || counting) {
+        r.buff = { ...(r.buff || { type: null, persist: null, hint: null, tokenName: null, icon: null }), category, counting };
+      }
+    }
+  }
+}
+
+/* 7.5c 官方观测枢回填：获取方式（覆盖更全，优先于 genshin-db 的 source）、官方牌面变体。
+ * 快照缺失时整段跳过。条目与记录按名称对齐（先精确、后归一化名）。 */
+const variantLabelOf = label => {
+  const s = String(label || "");
+  /* 模板里「影幻」有三种错别字写法；初始 / 普通牌面就是数据源已有的默认牌面，不必再存 */
+  if (/初始|普通/.test(s)) return null;
+  if (/影幻|影換|幻影|幻換|影换/.test(s)) return "影幻";
+  if (/璀璨/.test(s)) return "璀璨";
+  const t = s.replace(/牌面|界面/g, "").trim();
+  return t || null;
+};
+if (HW_ENTRIES.length) {
+  let withObtain = 0, withVariants = 0;
+  for (const r of records) {
+    if (r.kind !== "char" && r.kind !== "card") continue;
+    const hw = hwOf(r.name);
+    if (!hw) continue;
+    if (hw.obtain) {
+      const lines = String(hw.obtain).split("\n").map(x => x.trim()).filter(Boolean);
+      if (lines.length) { r.obtain = lines; r.obtainKind = obtainKindOf(lines.join(" ")); withObtain++; }
+    }
+    if (Array.isArray(hw.variants) && hw.variants.length > 1) {
+      const seen = new Set(), out = [];
+      for (const v of hw.variants) {
+        const label = variantLabelOf(v.label);
+        if (!label || !/^https?:\/\//.test(String(v.url || ""))) continue;
+        const k = label + "|" + v.url;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push({ label, url: String(v.url) });
+      }
+      if (out.length) { r.art.variants = out; withVariants++; }
+    }
+  }
+  console.log(`  观测枢回填：获取方式 ${withObtain} 条 · 官方牌面变体 ${withVariants} 条`);
+}
 
 /* 7.6 key 重建后修正映射（去重时 key 可能被替换） */
 byKey.clear();
@@ -780,9 +1125,12 @@ function isTestCard(e) {
 /* 注意：isTestCard 在 7.2 已被调用；函数声明的提升保证其可用。 */
 
 /* ---------- 10. 校验与统计 ---------- */
+/* PvE 魔物牌是 kind=char 的记录（复用角色详情与技能渲染），但它们不是数据源里的角色：
+ * 角色数、技能数分开统计，校验只对数据源角色做一致性断言。 */
+const enemyRecs = records.filter(r => r.kind === "char" && r.flags.enemy);
 const stats = {
   total: records.length,
-  chars: records.filter(r => r.kind === "char").length,
+  chars: records.filter(r => r.kind === "char" && !r.flags.enemy).length,
   cards: records.filter(r => r.kind === "card").length,
   skills: records.filter(r => r.kind === "skill").length,
   skillChar: records.filter(r => r.kind === "skill" && r.rel.ownerKind === "char").length,
@@ -836,8 +1184,180 @@ if (problems.length) {
   process.exit(1);
 }
 
-/* ---------- 11. 输出 ---------- */
-const payload = { v: 1, builtAt: new Date().toISOString(), stats, records, terms };
+/* ---------- 11. v2 扩展集合 + 输出 ----------
+ * 全部构建期读入，随 dataset.gz 一起内联。历史与 beta 由 build-history / build-beta
+ * 生成；缺失时降级为空，不阻断主构建。 */
+function readOptionalJson(rel) {
+  try {
+    const p = path.join(ROOT, rel);
+    return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, "utf8")) : null;
+  } catch (e) { return null; }
+}
+const history = readOptionalJson("gi-data/history/changelog.json");
+/* changelog 的形状由 build-history.mjs 负责（无 rawDescription 差分、removed 只留 key）；
+ * 这里不做读时瘦身——两处各写一半的清理规则，迟早会漂移。 */
+const betaData = readOptionalJson("gi-data/beta.json");
+const rules = GDB_RULES.map(x => ({
+  id: Number(x.id),
+  name: String(x.name || ""),
+  rules: (x.rules || []).map(r => ({ title: String(r.title || ""), content: String(r.content || ""), ...(r.filename_image ? { image: String(r.filename_image) } : {}) })),
+})).filter(x => x.name && x.rules.length);
+/* tcgkeywords 不入包：146 条全部已作为术语记录存在于 records，再存一份只是重复。 */
+const cardBacks = GDB_CARD_BACKS.map(x => ({ id: Number(x.id), name: String(x.name || ""), ...(x.description ? { description: String(x.description) } : {}), ...(x.source ? { source: String(x.source) } : {}), ...(x.rarity != null ? { rarity: Number(x.rarity) } : {}) }));
+const cardBoxes = GDB_CARD_BOXES.map(x => ({ id: Number(x.id), name: String(x.name || ""), ...(x.description ? { description: String(x.description) } : {}), ...(x.source ? { source: String(x.source) } : {}), ...(x.rarity != null ? { rarity: Number(x.rarity) } : {}) }));
+const levelRewards = GDB_LEVEL_REWARDS.map(x => ({ id: Number(x.id), name: String(x.name || ""), ...(x.exp != null ? { exp: Number(x.exp) } : {}), ...(x.unlockdescription ? { unlock: String(x.unlockdescription) } : {}), ...(x.rewards != null ? { rewards: x.rewards } : {}) }));
+const verTuple = s => { const m = /^v(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(s || "")); return m ? [+m[1], +m[2], +(m[3] || 0)] : [0, 0, 0]; };
+const latestVersion = [...CHAR, ...ENT].map(x => x.sinceVersion).filter(Boolean).sort((a, b) => {
+  const x = verTuple(a), y = verTuple(b);
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+}).at(-1) || "v7.2.0";
+/* ---------- 11b 社区与环境快照（卡牌广场 / KQM / 米游社）→ 紧凑集合 ----------
+ * 都由 scripts/snapshot-*.mjs 在构建期之外抓取并提交到 gi-data/community/；
+ * 这里只做映射与瘦身。任何一份缺失都降级为 null，不阻断主构建。 */
+const deckable = new Set(records.filter(r => r.share != null).map(r => r.key));
+
+/* 官方卡牌广场：只收「3 角色 + 30 张行动牌、且每一张都能对上可构筑记录」的牌组。
+ * 快照里的 card_code 与结构化 id 已实测逐条一致（同一套解码规则），所以下架名单
+ * （gi-data/community/exclude.json）直接写分享码即可。 */
+let square = null;
+{
+  const sq = readOptionalJson("gi-data/community/cardsquare.json");
+  const exclude = readOptionalJson("gi-data/community/exclude.json");
+  const excluded = new Set((Array.isArray(exclude) ? exclude : []).map(String));
+  if (sq && Array.isArray(sq.decks) && sq.decks.length) {
+    let kept = 0, dropped = 0, banned = 0;
+    const decks = [];
+    for (const d of sq.decks) {
+      const chars = (d.chars || []).map(Number);
+      const pairs = (d.cards || []).map(p => [Number(p[0]), Number(p[1])]).filter(p => Number.isFinite(p[0]) && p[1] > 0);
+      if (chars.length !== 3 || pairs.reduce((a, p) => a + p[1], 0) !== 30) { dropped++; continue; }
+      if ([...chars, ...pairs.map(p => p[0])].some(id => !deckable.has("char:" + id) && !deckable.has("card:" + id))) { dropped++; continue; }
+      if (excluded.size && excluded.has(String(d.code || ""))) { banned++; continue; }
+      kept++;
+      decks.push({
+        c: chars,
+        a: pairs.flat(),
+        t: String(d.title || ""),
+        u: String(d.author || ""),
+        d: Math.floor((Number(d.at) || 0) / 86400 + 8 / 24),   /* 北京时间所在日 */
+        l: Number(d.likes) || 0,
+        v: Number(d.views) || 0,
+      });
+    }
+    square = { at: String(sq.snapshotAt || "").slice(0, 10), n: kept, decks };
+    console.log(`  卡牌广场样本：${kept} 套（丢弃残缺 ${dropped} · 下架名单命中 ${banned}）`);
+  }
+}
+
+/* KQM：英文名 → 本项目记录（按 englishName 归一化对齐）；缺任何一张牌的牌组整套不要。 */
+let kqm = null;
+{
+  const kq = readOptionalJson("gi-data/community/kqm.json");
+  const normEn = s => String(s || "").normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const byEn = new Map();
+  for (const r of records) {
+    if ((r.kind !== "char" && r.kind !== "card") || !r.englishName || r.share == null) continue;
+    const k = normEn(r.englishName);
+    if (k && !byEn.has(k)) byEn.set(k, Number(String(r.key).split(":")[1]));
+  }
+  if (kq && Array.isArray(kq.decks) && kq.decks.length) {
+    const decks = [];
+    for (const d of kq.decks) {
+      const chars = (d.chars || []).map(n => byEn.get(normEn(n)));
+      const pairs = (d.cards || []).map(p => [byEn.get(normEn(p[0])), Number(p[1])]);
+      if (chars.length !== 3 || chars.some(x => x == null) || pairs.some(p => p[0] == null)) continue;
+      decks.push({
+        name: String(d.name || ""), ver: String(d.version || ""),
+        tags: [...new Set((d.tags || []).flatMap(t => String(t).split(/[,，、]/)).map(s => s.trim()).filter(Boolean))],
+        c: chars, a: pairs.flat(),
+        note: String(d.note || ""), video: String(d.video || ""),
+        good: (d.goodAgainst || []).map(n => byEn.get(normEn(n))).filter(x => x != null),
+        bad: (d.badAgainst || []).map(n => byEn.get(normEn(n))).filter(x => x != null),
+      });
+    }
+    kqm = { at: String(kq.snapshotAt || "").slice(0, 10), commit: String(kq.commit || "").slice(0, 8), decks };
+    console.log(`  KQM 经典牌组：${decks.length}/${kq.decks.length} 套可完整映射`);
+  }
+}
+
+/* 米游社情报：按标题归类（热斗 > 版本调整 > 活动赛事 > 攻略）。 */
+let news = null;
+{
+  const nw = readOptionalJson("gi-data/community/news.json");
+  if (nw && Array.isArray(nw.items) && nw.items.length) {
+    const kindOf = (t, official, hasSchedule) => {
+      if (/热斗模式/.test(t) || hasSchedule) return "hotmode";
+      if (/更新说明|平衡性|调整说明|调整公告|版本预告/.test(t)) return "patch";
+      if (/赛事|公开赛|邀请赛|赛季|牌背|活动|征集| tournament/i.test(t)) return "event";
+      return "guide";
+    };
+    const items = nw.items.map(x => {
+      const kind = kindOf(String(x.title || ""), !!x.official, !!x.start);
+      const o = {
+        id: String(x.id || ""), title: String(x.title || "").slice(0, 80), at: Number(x.at) || 0,
+        forum: String(x.forum || ""), official: !!x.official,
+        summary: String(x.summary || "").slice(0, 100),
+        url: String(x.url || ""), views: Number(x.views) || 0, likes: Number(x.likes) || 0, kind,
+      };
+      if (x.start && x.end) { o.start = String(x.start); o.end = String(x.end); }
+      if (Array.isArray(x.rules) && x.rules.length) o.rules = x.rules.map(r => String(r).slice(0, 200)).slice(0, 10);
+      return o;
+    }).filter(x => x.id && x.title && /^https?:\/\//.test(x.url));
+    news = { at: String(nw.snapshotAt || "").slice(0, 10), items };
+    console.log(`  环境情报：${items.length} 条（热斗 ${items.filter(x => x.kind === "hotmode").length} · 版本调整 ${items.filter(x => x.kind === "patch").length} · 活动赛事 ${items.filter(x => x.kind === "event").length} · 攻略 ${items.filter(x => x.kind === "guide").length}）`);
+  }
+}
+const betaVersion = betaData && betaData.version ? betaData.version : null;
+const sources = [
+  { id: "piovium", name: "piovium static-data", url: "https://static-data.piovium.org/", license: "游戏数据版权归 HoYoverse；服务未声明开放许可", note: "build-time snapshot" },
+  { id: "genshin-db", name: "theBowja/genshin-db", url: "https://github.com/theBowja/genshin-db", license: "MIT（仓库代码）", note: "本地 vendor，tcg* 目录" },
+  { id: "nonebot-alias", name: "nonebot_plugin_7s_card_img", url: "https://github.com/piovium/nonebot_plugin_7s_card_img", license: "AGPL-3.0", note: "社区俗称/缩写" },
+  ...(HW_ENTRIES.length ? [{ id: "hoyowiki", name: "HoYoWiki 观测枢", url: "https://wiki.hoyolab.com/genshin/", license: "内容版权归 HoYoverse", note: `构建期快照（${String(HW_SNAPSHOT.snapshotAt || "").slice(0, 10)}）：获取方式 / 官方牌面变体 / 头像，图片由官方托管、仅展示` }] : []),
+  ...(square ? [{ id: "cardsquare", name: "原神「卡牌广场」", url: "https://act.mihoyo.com/", license: "牌组由玩家分享（UGC）", note: `构建期快照（${square.at}）：${square.n} 套结构化牌组，只反映出现频率，不含胜率` }] : []),
+  ...(kqm ? [{ id: "kqm", name: "KQM genshin-tcg-deck-list", url: "https://github.com/KQM-git/genshin-tcg-deck-list", license: "Apache-2.0", note: "经典参考牌组（2024-03，版本停留在 3.x / 4.0）" }] : []),
+  ...(news ? [{ id: "miyoushe", name: "米游社", url: "https://www.miyoushe.com/", license: "帖子版权归原作者与 HoYoverse", note: `构建期快照（${news.at}）：只存标题 / 摘要 / 链接，正文外链原帖` }] : []),
+];
+stats.historyVersions = history && Array.isArray(history.versions) ? history.versions.length : 0;
+stats.rules = rules.length;
+stats.cardBacks = cardBacks.length;
+stats.cardBoxes = cardBoxes.length;
+stats.levelRewards = levelRewards.length;
+stats.obtain = records.filter(r => r.obtain && r.obtain.length).length;
+stats.targets = records.filter(r => r.targets && r.targets.length).length;
+stats.enemies = enemyRecs.length;
+stats.variants = records.filter(r => r.art.variants && r.art.variants.length).length;
+stats.squareDecks = square ? square.n : 0;
+stats.news = news ? news.items.length : 0;
+
+/* 入包前的瘦身：只删「运行时没有任何读取点」的字段（逐字段审计见 docs/DESIGN.md）——
+   aliases.norm / cosmetic（构建期的归一化键）、flags.sameIdentity（只在上面算概念种类时用）、
+   恒为 false 的 dupIdentity。预计算类字段（searchText 等）保留：它们换的是启动期零计算。 */
+const slimRecords = records.map(r => {
+  const flags = { ...r.flags };
+  delete flags.sameIdentity;
+  if (!flags.dupIdentity) delete flags.dupIdentity;
+  return { ...r, aliases: { pinyin: r.aliases.pinyin, ...(r.aliases.nick ? { nick: r.aliases.nick } : {}) }, flags };
+});
+
+const payload = {
+  v: 2,
+  builtAt: new Date().toISOString(),
+  latestVersion,
+  betaVersion,
+  stats,
+  records: slimRecords,
+  terms,
+  ...(history ? { history } : {}),
+  beta: betaData || null,
+  rules,
+  ...(square ? { square } : {}),
+  ...(kqm ? { kqm } : {}),
+  ...(news ? { news } : {}),
+  cardBacks,
+  cardBoxes,
+  levelRewards,
+  sources,
+};
 const json = JSON.stringify(payload);
 fs.writeFileSync(path.join(ROOT, "gi-data/dataset.json"), json, "utf8");
 const br = zlib.brotliCompressSync(Buffer.from(json, "utf8"), {
@@ -850,7 +1370,7 @@ const gz = zlib.gzipSync(Buffer.from(json, "utf8"), { level: 9 });
 fs.writeFileSync(path.join(ROOT, "gi-data/dataset.gz"), gz);
 fs.writeFileSync(
   path.join(ROOT, "gi-data/dataset.meta.json"),
-  JSON.stringify({ v: 1, builtAt: payload.builtAt, stats }, null, 2) + "\n",
+  JSON.stringify({ v: 2, builtAt: payload.builtAt, latestVersion, betaVersion, stats, sources }, null, 2) + "\n",
   "utf8",
 );
 

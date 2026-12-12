@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#12161d">
+<meta name="robots" content="noindex">
+<title>对局回放 · 七圣召唤</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%2312161d'/><path d='M32 11 51 32 32 53 13 32Z' fill='%23d3bc8e'/><circle cx='32' cy='32' r='7' fill='%2312161d'/></svg>">
+<style>
+:root { color-scheme: dark; --bg:#12161d; --bg2:#1a2029; --panel:#1f2733; --line:#2e3949; --text:#e8e5dc; --dim:#8b93a1; --faint:#6e7a8a;
+  --gold:#d3bc8e; --gold-dim:#9b8a68; --gold-15:rgba(211,188,142,.15); --gold-45:rgba(211,188,142,.45);
+  --ok:#7dc483; --err:#e07a7a; --warn:#e0c068; --info:#8fb3d9;
+  --cryo:#9fd6e3; --hydro:#4cc2f1; --pyro:#ef7938; --electro:#b080ff; --anemo:#74c2a8; --geo:#f0b632; --dendro:#95d35b; }
+@media (prefers-color-scheme: light) {
+  :root { color-scheme: light; --bg:#f3eee2; --bg2:#ebe4d3; --panel:#e9e1cf; --line:#d8cdb2; --text:#3a3325; --dim:#877e66; --faint:#a89e86;
+    --gold:#8f6f28; --gold-dim:#7a5f21; --gold-15:rgba(143,111,40,.14); --gold-45:rgba(143,111,40,.4);
+    --ok:#3f7d46; --err:#b04b4b; --warn:#8a6a12; --info:#3f6d9e; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 22px 18px 60px; }
+h1 { font-size: 22px; margin: 0; letter-spacing: 1px; }
+.sub { color: var(--dim); font-size: 13px; margin: 2px 0 16px; }
+.back { float: right; color: var(--gold-dim); text-decoration: none; font-size: 13px; border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; }
+.back:hover { color: var(--gold); border-color: var(--gold-dim); }
+#intro { border: 1px dashed var(--gold-45); border-radius: 14px; padding: 30px 24px; text-align: center; background: var(--panel); }
+#intro.drag { background: var(--gold-15); border-color: var(--gold); }
+#intro b { display: block; font-size: 17px; margin-bottom: 6px; }
+#intro small { color: var(--dim); display: block; line-height: 1.9; }
+#file { margin-top: 14px; color: var(--dim); font-size: 13px; }
+#err { display: none; margin-top: 12px; padding: 10px 14px; border: 1px solid var(--err); border-radius: 10px; color: var(--err); font-size: 13px; white-space: pre-wrap; }
+#viewer { display: none; }
+.summary { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 12.5px; color: var(--dim); margin-bottom: 12px; }
+.summary b { color: var(--text); }
+.toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 0 14px; }
+.toolbar button { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 9px; padding: 6px 14px; font: inherit; font-size: 13px; cursor: pointer; }
+.toolbar button:hover:not(:disabled) { border-color: var(--gold-dim); color: var(--gold); }
+.toolbar button:disabled { opacity: .4; cursor: default; }
+#timeline { flex: 1 1 220px; min-width: 120px; accent-color: var(--gold); height: 22px; }
+#stepLabel { min-width: 76px; text-align: center; color: var(--gold); font-variant-numeric: tabular-nums; font-size: 13px; }
+.roundhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 10px; }
+.rbadge { background: var(--gold-15); border: 1px solid var(--gold-45); color: var(--gold); border-radius: 9px; padding: 2px 10px; font-size: 13px; }
+.phase { color: var(--text); font-size: 14px; }
+.dim { color: var(--faint); font-size: 12px; }
+.players { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+.ppanel { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 10px 12px; }
+.ppanel.defeated { opacity: .72; }
+.phead { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; margin-bottom: 8px; }
+.pchars { display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch; }
+.pchar { flex: 1 1 120px; min-width: 0; border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; background: var(--bg2); }
+.pchar.active { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold-15); }
+.pchar.dead { opacity: .5; filter: grayscale(.5); }
+.pchar.empty { color: var(--faint); font-size: 12px; }
+.pc-name { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc-tag { margin-left: 6px; font-size: 10px; color: var(--gold); border: 1px solid var(--gold-45); border-radius: 6px; padding: 0 4px; }
+.hpbar { display: block; height: 6px; border-radius: 3px; background: var(--bg); overflow: hidden; margin: 4px 0; }
+.hpbar i { display: block; height: 100%; background: linear-gradient(90deg, var(--ok), #b5e3a0); }
+.hpbar.dead i { background: var(--err); }
+.pc-meta { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.bench { display: grid; grid-template-columns: 1fr; gap: 8px; flex: 1 1 120px; }
+.pzone { display: flex; gap: 6px; flex-wrap: wrap; align-items: baseline; margin-top: 8px; }
+.pzone small { color: var(--gold-dim); font-size: 11px; letter-spacing: 1px; flex: none; width: 54px; }
+.dice { display: inline-flex; gap: 5px; flex-wrap: wrap; }
+.die { display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--line); border-radius: 7px; padding: 0 6px; font-size: 12px; color: var(--dc); }
+.die b { color: var(--text); font-variant-numeric: tabular-nums; }
+.pill { display: inline-block; border: 1px solid var(--line); border-radius: 7px; padding: 0 7px; font-size: 12px; color: var(--text); }
+.events { margin-top: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 8px 12px; }
+.events h2 { font-size: 13px; color: var(--gold-dim); letter-spacing: 2px; margin: 2px 0 6px; font-weight: 600; }
+.ev { padding: 3px 0; font-size: 12.5px; border-bottom: 1px dashed var(--line); }
+.ev:last-child { border-bottom: none; }
+.ev.dmg { color: var(--err); } .ev.heal { color: var(--ok); } .ev.die { color: var(--warn); font-weight: 600; }
+.ev.switch { color: var(--info); } .ev.round { color: var(--gold); } .ev.win { color: var(--gold); font-weight: 600; }
+.foot { margin-top: 26px; color: var(--faint); font-size: 12px; line-height: 1.8; }
+.foot a { color: var(--gold-dim); }
+@media (max-width: 760px) {
+  .players { grid-template-columns: 1fr; }
+  .sub { margin-bottom: 10px; }
+  .summary { font-size: 12px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="index.html">← 回到卡牌浏览器</a>
+  <h1>对局回放</h1>
+  <p class="sub">导入 gi-tcg 模拟器导出的 <code>gameLog.json</code>，逐步查看双方生命、骰子与手牌的变化。本页独立于卡牌浏览器主界面，不联网、不上传文件。</p>
+
+  <div id="intro">
+    <b>把 gameLog.json 拖到这里</b>
+    <small>模拟器对局结束后点「导出日志」得到的 JSON 即可；点击下方按钮也可以选择文件。<br>
+      日志只包含状态快照（暂停点），不含技能动画；名字表随站点构建生成。</small>
+    <div><input id="file" type="file" accept=".json,application/json"></div>
+    <div id="err"></div>
+  </div>
+
+  <div id="viewer">
+    <div id="summary" class="summary"></div>
+    <div class="toolbar">
+      <button id="prev" title="上一步（←）">‹ 上一步</button>
+      <button id="play" title="连播 / 暂停">▶ 连播</button>
+      <button id="next" title="下一步（→）">下一步 ›</button>
+      <input id="timeline" type="range" min="0" max="1" step="1" value="0" aria-label="回放进度">
+      <span id="stepLabel">1 / 1</span>
+    </div>
+    <div id="board"></div>
+    <div class="events"><h2>这一步发生了什么</h2><div id="events"></div></div>
+  </div>
+
+  <p class="foot">回放格式来自 <a href="https://github.com/piovium/genius-invokation" target="_blank" rel="noopener noreferrer nofollow">piovium/genius-invokation</a>（AGPL-3.0）的 <code>serializeGameStateLog</code>；本页只做只读还原。卡牌与角色名来自构建期数据快照。</p>
+</main>
+<script src="replay-names.js"></script>
+<script src="replay.js"></script>
+</body>
+</html>

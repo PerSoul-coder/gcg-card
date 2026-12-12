@@ -63,7 +63,7 @@ function termBodyHtml(info: TermEntry, big: boolean, showKind: boolean, hideName
     : "";
   const meta = skillMeta ? skillMeta
     : info.kind === "card" ? `${info.type || ""}${Array.isArray(info.playCost) && info.playCost.length ? " · " + costText(info.playCost) : ""}`
-    : info.kind === "char" ? `角色 · 生命 ${info.hp} · 充能 ${info.energy}`
+    : info.kind === "char" ? `${info.type === "魔物牌" ? "魔物" : "角色"} · 生命 ${info.hp} · 充能 ${info.energy}`
     : info.kind === "cardref" ? (info.type || kindLabel)
     : kindLabel;
   /* meta 与种类徽标相同就不再重复一行：调用方（悬浮预览的 tip-kind、概念页的

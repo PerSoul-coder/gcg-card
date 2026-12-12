@@ -8,9 +8,9 @@
      CSS 侧 :root 的 color-scheme 随 data-theme 切换，这里管首帧之前的窗口期 -->
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#12161d">
-<meta name="description" content="七圣召唤卡牌与牌组浏览器：牌组分享码解析与生成、卡库多维筛选与机制检索、概念词典、构筑校验、多牌组管理、牌组分享图与二维码。纯前端，单文件离线可用。">
+<meta name="description" content="七圣召唤卡牌与牌组浏览器：牌组分享码解析与生成、卡库多维筛选与检索、36 个版本的调整史与时间机器、牌组医生、规则手册、社区牌组样本、魔物牌图鉴、对局记录。纯前端，单文件离线可用。">
 <meta property="og:title" content="七圣召唤 · 卡牌与牌组浏览器">
-<meta property="og:description" content="牌组分享码解析与生成、卡库浏览与检索、构筑校验、牌组分享图与二维码。纯前端，单文件离线可用。">
+<meta property="og:description" content="牌组分享码解析与生成、卡库筛选与检索、版本调整史与时间机器、牌组医生、规则手册、社区牌组样本、魔物牌图鉴。纯前端，单文件离线可用。">
 <meta property="og:type" content="website">
 <!-- 门面（托管场景）：IM/社交里发链接时给出标题与摘要预览。og:image/og:url 依赖
      未知的部署域名，先不写；favicon 用内联 SVG（金菱 + 深底），不引入额外资源文件 -->
@@ -45,7 +45,7 @@ window.addEventListener("error", function (ev) {
 });
 </script>
 <!-- ?v= 版本戳：JS/CSS 更新后强制浏览器重新拉取，避免旧缓存文件引发未定义错误 -->
-<link rel="stylesheet" href="deck-viewer.css?v=28">
+<link rel="stylesheet" href="deck-viewer.css?v=29">
 </head>
 <body>
 <div class="wrap">
@@ -61,7 +61,7 @@ window.addEventListener("error", function (ev) {
       <button id="btnFs" title="字号"></button>
       <button id="btnHelp" title="快捷键与说明（?）"></button>
     </div>
-    <div class="sub">卡库筛选与检索 · 牌组分享码解析与生成 · 多卡对比与牌组差异 · 概念词典 · 构筑校验 · 多牌组 · 技能图鉴</div>
+    <div class="sub">卡库筛选与检索 · 牌组分享码解析与生成 · 牌组医生 · 时间机器 · 概念词典 · 技能图鉴 · 资料库（版本动态 / 规则 / 社区牌组 / 魔物 / 对局记录）</div>
   </header>
 
   <div id="status" role="status" aria-live="polite"></div>
@@ -73,6 +73,7 @@ window.addEventListener("error", function (ev) {
     <button class="tab" data-view="grid">牌组 · 卡面</button>
     <button class="tab" data-view="list">牌组 · 列表</button>
     <button class="tab" data-view="skills">技能图鉴</button>
+    <button class="tab" data-view="kb">资料库</button>
   </div>
 
   <!-- 牌组操作条：只在牌组视图出现。卡库浏览时不占顶部空间，
@@ -109,8 +110,9 @@ window.addEventListener("error", function (ev) {
   <div class="view" id="view-list"></div>
   <div class="view active" id="view-browse"></div>
   <div class="view" id="view-skills"></div>
+  <div class="view" id="view-kb"></div>
 
-  <footer>解码与编码逻辑移植自 genius-invokation @gi-tcg/assets-manager（AGPL-3.0） · 卡牌数据缓存于浏览器本地 · 快捷键：1 卡库 / 2 牌组卡面 / 3 牌组列表 / 4 技能图鉴，/ 聚焦卡库检索框，←/→ 详情翻页，Esc 逐层返回</footer>
+  <footer>卡牌数据随构建产物内置 · 解码与编码逻辑移植自 genius-invokation @gi-tcg/assets-manager（AGPL-3.0） · 快捷键：1 卡库 / 2 牌组卡面 / 3 牌组列表 / 4 技能图鉴 / 5 资料库，/ 聚焦卡库检索框，? 帮助，←/→ 详情翻页，Esc 逐层返回</footer>
 </div>
 
 <div id="draftBar"></div>
@@ -124,7 +126,7 @@ window.addEventListener("error", function (ev) {
 <!-- app-sources:start（构建脚本会把这一段整体替换为内联的应用脚本） -->
 <!-- TypeScript 源由 scripts/build-app.mjs 打包为单文件 dist/app.js；
      开发时改完源码需重新构建（npm run build:app）。 -->
-<script src="dist/app.js?v=28"></script>
+<script src="dist/app.js?v=29"></script>
 <!-- app-sources:end -->
 </body>
 </html>

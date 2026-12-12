@@ -8,7 +8,7 @@
 
 import type { ParsedDeck, OverlayEntry } from "../types";
 
-export type ViewName = "grid" | "list" | "browse" | "skills";
+export type ViewName = "grid" | "list" | "browse" | "skills" | "kb";
 
 export interface AppState {
   /** 当前详情对象（卡牌 / 角色 / 技能）。 */
@@ -20,6 +20,8 @@ export interface AppState {
    *  取代了早期"单一 modalList + 术语栈"的双轨状态——两者混用会导致
    *  从卡库/检索打开详情后 modalList 被压成单张，此后的翻页永远禁用。 */
   overlayStack: OverlayEntry[];
+  /** 详情“时间机器”当前查看的版本；空串 = 最新。 */
+  asOfVersion: string;
 }
 
 export const state: AppState = {
@@ -27,6 +29,7 @@ export const state: AppState = {
   currentView: "browse",
   deckOrder: [],
   overlayStack: [],
+  asOfVersion: "",
 };
 
 /** 清空视图状态（供「刷新数据」使用）。数据索引由 records.ts 自己重置。 */
@@ -34,4 +37,5 @@ export function resetViewState(): void {
   state.current = null;
   state.deckOrder = [];
   state.overlayStack = [];
+  state.asOfVersion = "";
 }

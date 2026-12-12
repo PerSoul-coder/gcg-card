@@ -5,7 +5,7 @@ const t = createTest();
 const { assert } = t;
 
 const harness = `
-;(async () => {
+return (async () => {
   /* ===== 0. 草稿持久化：数据未加载时恢复，就绪后清理失效条目 ===== */
   localStorage.setItem("gi-viewer-draft", JSON.stringify({ chars: [1711], cards: { "212111": 2 } }));
   loadDraft();
@@ -87,7 +87,11 @@ const harness = `
   const rJsly = searchCards("jsly");
   assert(rJsly.length && rJsly[0].name === "静水流涌之辉" && rJsly[0].match === "initials", "首字母前缀：jsly → 静水流涌之辉");
   const rFn = searchCards("fn");
+  /* 2 字母：首字母正好是 fn 的牌排第一；fnn 是芙宁娜的社区俗称，作为俗称前缀仍在前几条，
+     且 2 字母不做英文模糊（否则 fn 会命中几十张英文牌） */
   assert(rFn.length && rFn[0].match === "initials" && rFn[0].score <= 40, "2 字母查询：首字母精确命中优先于英文模糊");
+  assert(rFn.slice(0, 4).some(x => x.name === "芙宁娜"), "2 字母查询：俗称前缀命中（fnn）仍在结果前列");
+  assert(searchCards("gy")[0].name === "甘雨" && searchCards("fnn")[0].match === "initials", "首字母精确命中不被缩写前缀（gys）压过；缩写就是首字母时标「首字母」");
   const rTypo = searchCards("芙宁那");
   assert(rTypo.length && rTypo[0].name === "芙宁娜" && rTypo[0].match === "fuzzy", "中文近似写法：芙宁那 → 芙宁娜");
   const rDup = searchCards("芙宁娜");
@@ -145,24 +149,24 @@ const harness = `
 
   /* ===== 4. 构筑规则校验 ===== */
   draftClear();
-  const legend = state.ENT.find(e => (e.tags || []).includes("GCG_TAG_LEGEND") && e.shareId != null);
+  const legend = cardRecords().find(e => e.stats.tagsRaw.includes("GCG_TAG_LEGEND") && e.share != null);
   if (legend) {
-    draftAdd(legend.id); draftAdd(legend.id);
-    assert((draft.cards.get(legend.id) || 0) === 1, "秘传牌整套限 1 张（第二次加入被拒）");
+    draftAdd(keyIdOf(legend.key)); draftAdd(keyIdOf(legend.key));
+    assert((draft.cards.get(keyIdOf(legend.key)) || 0) === 1, "秘传牌整套限 1 张（第二次加入被拒）");
   } else assert(true, "秘传牌限 1（数据中无样本，跳过）");
 
   draftClear();
   /* 只取无构筑门槛的行动牌（天赋/共鸣/地区牌依赖特定角色，这里不引入），
      否则「加入牌组」会按牌组限制拒绝，装不满 30 张 */
-  const freeCards = state.ENT.filter(e => ["GCG_CARD_MODIFY","GCG_CARD_SUPPORT","GCG_CARD_EVENT","GCG_CARD_ASSIST"].includes(e.type)
-    && e.shareId != null && deckReqsOf(e).length === 0 && !(e.tags || []).includes("GCG_TAG_LEGEND"));
-  const pool = freeCards.slice(0, 16);
-  for (const e of pool) { draftAdd(e.id); draftAdd(e.id); }
+  const freeCards = cardRecords().filter(e => ["GCG_CARD_MODIFY","GCG_CARD_SUPPORT","GCG_CARD_EVENT","GCG_CARD_ASSIST"].includes(e.typeRaw)
+    && e.share != null && e.reqs.deck.length === 0 && !e.stats.tagsRaw.includes("GCG_TAG_LEGEND"));
+  const freePool = freeCards.slice(0, 16);
+  for (const e of freePool) { draftAdd(keyIdOf(e.key)); draftAdd(keyIdOf(e.key)); }
   assert(draftTotal() === 30, "行动牌满 30 张后拒绝更多加入");
 
   draftClear();
-  const charPool = state.CHAR.filter(c => c.shareId != null).slice(0, 4);
-  for (const c of charPool) draftAdd(c.id);
+  const charPool = charRecords().filter(c => c.share != null).slice(0, 4);
+  for (const c of charPool) draftAdd(keyIdOf(c.key));
   assert(draft.chars.length === 3, "角色满 3 名后拒绝更多加入");
 
   draftClear();
@@ -172,9 +176,13 @@ const harness = `
 
   /* 同名上限 2 */
   draftClear();
-  const anyCard = freeCards.find(e => !(e.tags || []).includes("GCG_TAG_LEGEND"));
-  draftAdd(anyCard.id); draftAdd(anyCard.id); draftAdd(anyCard.id);
-  assert((draft.cards.get(anyCard.id) || 0) === 2, "同名普通卡上限 2 张");
+  const anyCard = freeCards[0];
+  draftAdd(keyIdOf(anyCard.key)); draftAdd(keyIdOf(anyCard.key)); draftAdd(keyIdOf(anyCard.key));
+  assert((draft.cards.get(keyIdOf(anyCard.key)) || 0) === 2, "同名普通卡上限 2 张");
+  /* 魔物牌：角色形状但不可加入牌组 */
+  const enemy = charRecords().find(c => c.flags.enemy);
+  draftClear(); draftAdd(keyIdOf(enemy.key));
+  assert(draft.chars.length === 0, "魔物牌被拒绝加入牌组");
 
   /* ===== 5. resolveInput 路由行为：顶部输入框只解析分享码 ===== */
   await resolveInput(SAMPLE);
@@ -194,7 +202,7 @@ const harness = `
   /* 阶段一先收敛卡池：只留事件牌，再在同一子集内检索 */
   browseState.type = "GCG_CARD_EVENT";
   renderBrowseResults();
-  assert(searchState.results.every(r => r.kind === "concept" || state.entById.get(r.id)?.type === "GCG_CARD_EVENT"),
+  assert(searchState.results.every(r => r.kind === "concept" || recordOfId(r.id)?.typeRaw === "GCG_CARD_EVENT"),
     "双阶段：检索结果全部落在卡库筛选出的子集内");
   assert(searchState.results.length <= fullHits, "双阶段：筛选后命中数不超过全库检索");
   assert(browseState.type === "GCG_CARD_EVENT" && searchState.q === "芙宁娜", "筛选与检索各自持有状态，互不重置");

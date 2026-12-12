@@ -2,7 +2,7 @@
    showDetail 打开卡牌时前插 id（去重、上限 12），数据就绪后 prune 掉失效 id
    （与 favs 同口径）。渲染是卡库页签顶部的一条小缩略横带，点击重开详情
    （data-goto 复用 90-detail 的全局委托）。不参与筛选逻辑，也不写地址栏。 */
-import { STORAGE_KEYS, imgFull } from "./core/resources";
+import { STORAGE_KEYS, imgThumb } from "./core/resources";
 import { esc } from "./core/dom";
 import { recordOfId } from "./data/records";
 
@@ -52,6 +52,6 @@ export function rcStripHtml(): string {
       const r = recordOfId(id);
       const name = r?.name || `#${id}`;
       return `<button class="rc-card" data-goto="${id}" title="${esc(name)}">` +
-        `<img src="${imgFull(id)}" loading="lazy" decoding="async" alt="${esc(name)}"></button>`;
+        `<img src="${imgThumb(id)}" loading="lazy" decoding="async" alt="${esc(name)}"></button>`;
     }).join("") + `</div>`;
 }

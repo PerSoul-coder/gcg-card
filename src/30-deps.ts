@@ -18,7 +18,8 @@ function costHtml(playCost: CostEntry[] | undefined): string {
     const t = (pc.type || "").replace("GCG_COST_DICE_", "").replace("GCG_COST_", "");
     const zh = COST_ZH[t] || t;
     /* 颜色一律走 CSS 变量：主题（浅色）整体换档，这里不写死色值 */
-    const col = ELE_COLOR[t] || (t === "ENERGY" ? "var(--gold)" : t === "LEGEND" ? "var(--dice-legend)" : "var(--dim)");
+    const col = ELE_COLOR[t] || (t === "ENERGY" ? "var(--gold)" : t === "LEGEND" ? "var(--dice-legend)"
+      : t === "SPECIAL_ENERGY" ? "var(--pyro)" : t === "SKIRK_SPECIAL_ENERGY" ? "var(--cryo)" : "var(--dim)");
     const bg = t === "ENERGY" ? "linear-gradient(180deg, var(--dice-en-a), var(--dice-en-b))" : col;
     const label = t === "ENERGY" ? `${ENERGY_ICON}<b>${pc.count}</b>` : pc.count;
     return `<span class="die${t === "ENERGY" ? " en" : ""}" style="background:${bg}" title="${esc(zh)}×${pc.count}">${label}</span>`;
@@ -32,9 +33,13 @@ function costText(pc: CostEntry[] | undefined): string {
     return t === "ENERGY" ? `充能×${p.count}` : `${zh}×${p.count}`;
   }).join(" ");
 }
-/** 元素骰点数（不含充能、也不含秘传费用——秘传占的是牌组的秘传位，不是骰子）。 */
+/* 非骰子费用：充能 / 秘传 / 夜魂值 / 蛇之狡谋。它们占资源但不进「元素骰费用」的统计，
+   否则一张 1 夜魂的牌会被列表当成「骰子 1」排序。构建期的 diceCostOf 用同一口径
+   （只认 GCG_COST_DICE_* 前缀）——两处必须一致。 */
+const NON_DICE_COST = new Set(["GCG_COST_ENERGY", "GCG_COST_LEGEND", "GCG_COST_SPECIAL_ENERGY", "GCG_COST_SKIRK_SPECIAL_ENERGY"]);
+/** 元素骰点数（不含充能、秘传、夜魂值、蛇之狡谋）。 */
 const diceCost = (pc: CostEntry[] | undefined): number =>
-  (pc || []).filter(p => p.type !== "GCG_COST_ENERGY" && p.type !== "GCG_COST_LEGEND")
+  (pc || []).filter(p => !NON_DICE_COST.has(p.type || ""))
     .reduce((a, p) => a + (Number(p.count) || 0), 0);
 const energyCost = (pc: CostEntry[] | undefined): number =>
   (pc || []).filter(p => p.type === "GCG_COST_ENERGY").reduce((a, p) => a + (Number(p.count) || 0), 0);

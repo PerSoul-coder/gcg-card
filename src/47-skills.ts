@@ -9,6 +9,7 @@ import { pinyinOf } from "./70-search";
 import { state } from "./data/state";
 import type { SkillEntry } from "./types";
 import { esc } from "./core/dom";
+import { rawIcon, ELE_ZH, dmgEleZh } from "./core/resources";
 import { nameKey, cardArtHtml, SKILL_TAG_ZH, SKILL_TAG_ORDER } from "./data/model";
 import { linkify } from "./40-concepts";
 import { backlinkHtml, navBar } from "./90-detail";
@@ -51,6 +52,10 @@ function buildSkillIndexFromDataset() {
       altCount: r.altCount || 0,
       art: r.art || null,
       linkable: !!r.linkable,
+      icon: r.art?.icon,
+      damage: r.damage,
+      targets: r.targets,
+      fx: r.fx,
     };
   });
   rows.sort((a, b) =>
@@ -92,8 +97,11 @@ function skillRowHtml(s) {
   const passive = s.tag === "GCG_SKILL_TAG_PASSIVE" ? `<span class="sk-tag passive">被动</span>` : "";
   const hidden = s.hidden && !s.prepared && s.tag !== "GCG_SKILL_TAG_PASSIVE" ? `<span class="sk-tag muted" title="游戏内不显示为按钮，但效果真实存在">隐藏</span>` : "";
   const cost = costHtml(s.cost);
+  const ico = s.icon ? `<img class="sk-ico" src="${rawIcon(s.icon)}" alt="" loading="lazy" decoding="async">` : "";
+  const dmg = s.damage
+    ? `<span class="skdmg" title="基础伤害（不含增益/反应）">${s.damage.values.join("/")}${s.damage.element ? " " + esc(dmgEleZh(s.damage.element)) : ""}</span>` : "";
   return `<div class="skill" data-skill="${s.key}" title="查看技能详情">
-      <div class="skhead"><b>${esc(s.name)}</b>${prep}${passive}${hidden}${cost ? `<span class="skcost">${cost}</span>` : ""}</div>
+      <div class="skhead">${ico}<b>${esc(s.name)}</b>${prep}${passive}${hidden}${dmg}${cost ? `<span class="skcost">${cost}</span>` : ""}</div>
       <div class="skdesc">${linkify(esc(s.effect || "（该技能没有文字说明）"))}</div>
     </div>`;
 }
@@ -137,14 +145,19 @@ function renderSkillView(v) {
   const state = s.stateId != null
     ? `<div class="drel"><b>准备中状态</b><span class="blchips"><button class="blchip" data-goto="${s.stateId}" title="查看该技能准备期间挂载的状态牌">准备中 · 状态牌</button></span></div>` : "";
   const alt = s.altCount ? `<div class="dnote">该技能在数据里有 ${s.altCount} 条同名阶段记录，此处显示描述最完整的一条。</div>` : "";
+  const ico = s.icon ? `<img class="sk-ico big" src="${rawIcon(s.icon)}" alt="" loading="lazy" decoding="async">` : "";
+  const dmg = s.damage
+    ? `<span class="tagpill dmgpill">基础 ${s.damage.values.join("/")} ${esc(dmgEleZh(s.damage.element))}</span>` : "";
+  const targetText = (s.targets || []).map(t => t.hint).filter(Boolean).join(" / ");
+  const target = targetText ? `<div class="drel"><b>目标</b><span class="rtxt">${esc(targetText)}</span></div>` : "";
   /* 技能本身没有牌面，用所属角色/卡牌的牌面作为视觉锚点，保证与卡库/详情同一套呈现 */
   const art = s.art && s.art.ref != null
     ? `<div class="dimg">${cardArtHtml(s.art.ref, { kind: "detail", alt: s.name })}</div>` : "";
   $("detail").innerHTML = `${navBar()}
-    ${art}<div class="dinfo"><h2>${esc(s.name)}</h2>
-    <div class="meta"><span class="tagpill">${esc(s.tagZh)}</span>${prep}${cost ? `<span class="tagpill costpill">${cost}</span>` : ""}${s.hidden && !s.prepared && s.tag !== "GCG_SKILL_TAG_PASSIVE" ? `<span class="tagpill">隐藏技能</span>` : ""}</div>
+    ${art}<div class="dinfo"><h2>${ico}${esc(s.name)}</h2>
+    <div class="meta"><span class="tagpill">${esc(s.tagZh)}</span>${prep}${dmg}${cost ? `<span class="tagpill costpill">${cost}</span>` : ""}${s.hidden && !s.prepared && s.tag !== "GCG_SKILL_TAG_PASSIVE" ? `<span class="tagpill">隐藏技能</span>` : ""}</div>
     <div class="dtext">${linkify(esc(s.effect || "（该技能没有文字说明）"))}</div>
-    ${alt}${owner}${state}${backlinkHtml(s.name)}</div>`;
+    ${target}${alt}${owner}${state}${backlinkHtml(s.name)}</div>`;
 }
 function showSkill(key, fromHistory = false) {
   if (!skillOf(key)) return;

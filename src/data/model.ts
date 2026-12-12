@@ -27,7 +27,7 @@
 import type { Domain } from "../types";
 import { recordOfId } from "./records";
 import { esc } from "../core/dom";
-import { imgFull } from "../core/resources";
+import { imgFull, rawIcon } from "../core/resources";
 
 export interface TypeSpec {
   zh: string;
@@ -43,6 +43,9 @@ export const TYPE_SPEC: Record<string, TypeSpec> = {
   GCG_CARD_ASSIST: { zh: "支援牌", domain: "card", deckable: true, scope: "deck" },
   GCG_CARD_SUPPORT: { zh: "支援牌", domain: "card", deckable: true, scope: "deck" },
   GCG_CARD_EVENT: { zh: "事件牌", domain: "card", deckable: true, scope: "deck" },
+  /* PvE 魔物牌：酒馆挑战 / 邀约对局里的对手角色牌。形状与角色牌相同（生命 / 充能 / 技能），
+     但永不可加入牌组，也没有版本史——独立成一个类型，卡库与检索才能把它们和可构筑角色分开。 */
+  GCG_CARD_MONSTER: { zh: "魔物牌", domain: "enemy", deckable: false, scope: "char" },
   /* 对局实体：ONSTAGE 是作用于整支队伍的状态（结晶、激化领域、护盾…），
      以前译成「场地牌」——既与支援牌里的场地子类撞名，也让玩家以为它能进牌组。 */
   GCG_CARD_ONSTAGE: { zh: "队伍状态", domain: "field", deckable: false, scope: "team" },
@@ -77,7 +80,7 @@ export const TYPE_ZH: Record<string, string> = Object.fromEntries(
 
 /* 卡库的固定顺序：先可构筑的牌，再对局实体 */
 export const TYPE_ORDER = [
-  "GCG_CARD_CHARACTER", "GCG_CARD_MODIFY", "GCG_CARD_ASSIST", "GCG_CARD_EVENT",
+  "GCG_CARD_CHARACTER", "GCG_CARD_MODIFY", "GCG_CARD_ASSIST", "GCG_CARD_EVENT", "GCG_CARD_MONSTER",
   "GCG_CARD_ONSTAGE", "GCG_CARD_STATE", "GCG_CARD_SUMMON", "GCG_CARD_ATTACHMENT",
 ];
 
@@ -136,12 +139,14 @@ export const CARD_ART_H = 720;
    同样会退化成只剩卡壳。补图后删掉对应 id 即可。 */
 export const NO_ICON_IDS = new Set([113135, 116074, 303215, 303246]);
 
-/* 对局实体的卡壳配色：按类型给一个色相，让"这不是卡牌"一眼可辨。 */
+/* 对局实体的卡壳配色：按类型给一个色相，让"这不是卡牌"一眼可辨。
+   魔物牌没有牌面图（数据源不提供），用官方头像嵌在卡壳里，配独立的色相。 */
 export const NO_ART_KIND: Record<string, string> = {
   GCG_CARD_STATE: "state",
   GCG_CARD_SUMMON: "summon",
   GCG_CARD_ONSTAGE: "team",
   GCG_CARD_ATTACHMENT: "attach",
+  GCG_CARD_MONSTER: "enemy",
 };
 
 export interface NoArtOptions {
@@ -150,15 +155,20 @@ export interface NoArtOptions {
   name?: string;
   type?: string;
   iconId?: number;
+  /** 数据源原始图标名（buffIcon）：比 /image/{id} 的状态圆盘更精确。 */
+  iconName?: string;
+  /** 直接给出图片地址（官方托管的魔物头像）；给出时不再按 iconId 去取状态图标。 */
+  imageUrl?: string;
 }
 
 /* 无牌面卡壳。iconId 传 0 表示不尝试图标（数据缺失等）。
    图标的 load / error 由本文件底部的 document 捕获监听统一处理——
    内联 onload/onerror 引用的是全局函数，而生产 IIFE 没有全局（P4 去全局化）。 */
-export function noArtHtml({ kind = "tile", zh = "", name = "", type = "", iconId = 0 }: NoArtOptions = {}): string {
+export function noArtHtml({ kind = "tile", zh = "", name = "", type = "", iconId = 0, iconName = "", imageUrl = "" }: NoArtOptions = {}): string {
   const k = NO_ART_KIND[type] || "other";
-  const icon = iconId && !NO_ICON_IDS.has(iconId)
-    ? `<span class="noart-disc"><img class="noart-icon" src="${imgFull(iconId)}" width="128" height="128" loading="lazy" decoding="async" alt=""></span>`
+  const src = imageUrl || (iconId > 0 && !NO_ICON_IDS.has(iconId) ? (iconName ? rawIcon(iconName) : imgFull(iconId)) : "");
+  const icon = src
+    ? `<span class="noart-disc"><img class="noart-icon" src="${src}" width="128" height="128" loading="lazy" decoding="async" alt=""></span>`
     : "";
   return `<div class="noart noart-${kind}" data-kind="${k}" role="img" aria-label="${esc(name)}（${esc(zh)}，对局实体，无牌面）">
       <i class="noart-rib" aria-hidden="true"></i><span class="noart-mark" aria-hidden="true">◈</span>${icon}<span class="noart-kind">${esc(zh)}</span></div>`;
@@ -175,12 +185,16 @@ export function cardArtHtml(id: number, { kind = "tile", alt = "", cls = "" }: C
   if (r && r.art.hasFace) {
     return `<img${cls ? ` class="${cls}"` : ""} src="${imgFull(id)}" width="${CARD_ART_W}" height="${CARD_ART_H}" loading="lazy" decoding="async" alt="${esc(alt)}">`;
   }
+  /* PvE 魔物牌：没有牌面图，卡壳里嵌官方头像（/image/{魔物 id} 不是可用资源，不去请求） */
+  const official = r && !r.art.hasFace ? r.art.official : undefined;
   return noArtHtml({
     kind,
     zh: r ? r.typeZh : "数据缺失",
     name: r ? r.name : "#" + id,
     type: r ? r.typeRaw : "",
-    iconId: r ? id : 0,
+    iconId: official ? 0 : r ? id : 0,
+    iconName: r?.art?.buffIcon || "",
+    imageUrl: official,
   });
 }
 

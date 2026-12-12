@@ -63,9 +63,10 @@ assert(!html.includes("CONCEPTS_EXTRA"), "补充概念库已并入数据集，�
 assert(!html.includes("PINYIN_DATA"), "拼音已并入数据集记录，拼音索引不再随包内联");
 
 /* ===== 4. 体积与构建信息 ===== */
-/* 主文件 = 应用包（约 0.34MB）+ 数据集 gzip base64（约 0.55MB）+ 样式。
-   上限用来兜住"把未压缩数据或原始三份快照又内联回来"的回归，不是抠几十 KB。 */
-assert(bytes > 700_000 && bytes < 1_300_000, `文件体积在预期区间（${(bytes / 1024 / 1024).toFixed(2)} MB）`);
+/* 主文件 = 应用包（约 0.4MB）+ 数据集 gzip base64 + 样式。
+   上限 3MB 是产品约束（单文件离线可分发）；下限兜住"数据集没内联进去"的回归。
+   两个边界都留足余量——它们防的是结构性事故，不是抠几十 KB。 */
+assert(bytes > 700_000 && bytes < 3_000_000, `文件体积在预期区间（${(bytes / 1024 / 1024).toFixed(2)} MB）`);
 assert(html.includes('id="builtin-dataset"') && html.includes("BUILTIN_DATASET_GZ_B64"), "压缩数据集已内联并交给运行时");
 assert(/单文件版 · build-single\.mjs 生成于 \d{4}-\d{2}-\d{2}/.test(html), "头部含构建时间戳（可追溯版本）");
 assert(/统一数据集（[\d.]+ KB gzip）/.test(html), "头部标注内置数据集规模");

@@ -3,17 +3,19 @@ import { closeHistoryPanel, decodeAndRender, looksLikeCode, renderHistory, resol
 import { $ } from "./core/dom";
 import { closeSuggest, moveSuggest, pushRecent, resetSuggestTimer, scheduleSuggest, searchState, selectSuggest, sugState } from "./70-search";
 import { overlayHashParse } from "./core/history";
-import { browseState, parseBrowseHash, renderBrowse, renderBrowseResults, renderGrid, renderList, setShowFavsOnly, setShowUnbuildable, syncBrowseHash } from "./85-views";
+import { browseState, parseBrowseHash, renderBrowse, renderBrowseResults, renderGrid, renderList, setBrowseAsOf, setShowFavsOnly, setShowOwnedOnly, setShowUnbuildable, syncBrowseHash } from "./85-views";
 import { ensureData, onDataReady } from "./20-data";
 import { loadFavs, pool, pruneFavs } from "./45-pool";
+import { loadOwned, pruneOwned } from "./data/ownership";
+import { loadMatches, pruneMatches } from "./data/matches";
 import { loadRecentCards, pruneRecentCards, refreshRecentStrip } from "./46-recent";
 import { termEntries } from "./40-concepts";
 import { skillOf, showSkill, renderSkillsView } from "./47-skills";
 import { beginRenameDeck, closeDraftPanel, deleteDeckById, draftClear, draftEncode, draftLoadCurrent, draftRemoveCard, draftRemoveChar, draftSetCount, duplicateDeck, loadDraft, newDeck, pruneDraft, renderDraft, renderDraftPanel, syncFromActive, toggleDraftPanel } from "./80-deck";
-import { overlayOpen, showDetail, showHelp, showTermModal, syncOverlayToHash, lightboxOpen, lightboxStep, closeLightbox, renderOverlay } from "./90-detail";
+import { overlayOpen, showDetail, showDetailAt, showHelp, showTermModal, syncOverlayToHash, lightboxOpen, lightboxStep, closeLightbox, renderOverlay } from "./90-detail";
 import { state } from "./data/state";
 import { recordOfId } from "./data/records";
-import { ICON_AUTO, ICON_DB, ICON_HELP, ICON_MOON, ICON_RANDOM, ICON_SUN, SAMPLE, STORAGE_KEYS } from "./core/resources";
+import { ICON_AUTO, ICON_DB, ICON_FONT, ICON_HELP, ICON_MOON, ICON_RANDOM, ICON_SUN, SAMPLE, STORAGE_KEYS } from "./core/resources";
 import { closeTopLayer } from "./core/layers";
 import { closeMenus } from "./95-export";
 import { showTextImport } from "./98-textimport";
@@ -21,6 +23,7 @@ import { showCacheManager } from "./49-cache";
 import { setStatus, toast, copyText } from "./core/dom";
 import { dataReady } from "./20-data";
 import { backlinks } from "./50-backlinks";
+import { applyKbHash, bindKbSwitch, renderKbView } from "./54-kb";
 import { refreshSuggest } from "./70-search";
 
 /* ---------- 事件绑定 ---------- */
@@ -110,6 +113,7 @@ if (themeMq && typeof (themeMq as unknown as { addEventListener?: unknown }).add
 $("btnRandom").innerHTML = ICON_RANDOM;
 $("btnCache").innerHTML = ICON_DB;
 $("btnHelp").innerHTML = ICON_HELP;
+$("btnFs").innerHTML = ICON_FONT;   /* 字号钮此前只有 title、没有图标，是一个空按钮 */
 syncThemeUI();
 applyFs();
 $("btnHistory").addEventListener("click", () => { renderHistory(); toggleHistoryPanel(); });
@@ -122,9 +126,11 @@ document.addEventListener("click", ev => {
 });
 /* ---------- 视图切换（含状态持久化与数据懒加载） ---------- */
 const VIEW_KEY = STORAGE_KEYS.view;
-const VIEW_RENDER = { grid: renderGrid, list: renderList, browse: renderBrowse, skills: renderSkillsView };
+const VIEW_RENDER = { grid: renderGrid, list: renderList, browse: renderBrowse, skills: renderSkillsView, kb: renderKbView };
 /* 依赖全量数据的视图：未就绪时先挂骨架屏，拉取完成由各自渲染函数整体覆盖 */
-const DATA_VIEWS: Record<string, string> = { browse: "view-browse", skills: "view-skills" };
+const DATA_VIEWS: Record<string, string> = { browse: "view-browse", skills: "view-skills", kb: "view-kb" };
+/* 资料库要切页签，而页签切换住在这里：模块互相引用，延迟绑定（54-kb 不在求值期取用） */
+bindKbSwitch(switchView);
 function switchView(name) {
   /* 卡库是主入口：未知视图一律落到 browse，而不是「空牌组的卡面」 */
   if (!VIEW_RENDER[name]) name = "browse";
@@ -301,6 +307,7 @@ document.addEventListener("keydown", ev => {
   if (ev.key === "2") switchView("grid");
   if (ev.key === "3") switchView("list");
   if (ev.key === "4") switchView("skills");
+  if (ev.key === "5") switchView("kb");
   if (ev.key === "/") { ev.preventDefault(); focusBrowseSearch(); }
   /* 卡库网格方向键：焦点已在瓦片上时接管（否则方向键保持页面滚动） */
   if (ev.key.startsWith("Arrow")) {
@@ -353,7 +360,7 @@ function tileStep(cur: HTMLElement, key: string): boolean {
 /* ---------- 启动：hash 路由（#分享码 / #card=id / #q=关键词 / #b=卡库筛选） ---------- */
 /* 数据装载完成后刷新依赖数据的界面块。回调在本模块初始化时注册，
    触发时机在 20-data 的 loadData 末尾（此时各索引已建好）。 */
-onDataReady(() => { pruneDraft(); pruneFavs(); pruneRecentCards(); refreshRecentStrip(); renderDraft(); });
+onDataReady(() => { pruneDraft(); pruneFavs(); pruneRecentCards(); pruneOwned(); pruneMatches(); refreshRecentStrip(); renderDraft(); });
 /* hash → 视图/动作。启动时执行一次；之后由 hashchange / popstate 驱动。 */
 function routeHash() {
   routedHash = location.hash;
@@ -362,12 +369,15 @@ function routeHash() {
   let h = raw;
   try { h = decodeURIComponent(raw); } catch (e) { /* 原样 */ }
   if (h.startsWith("card=")) {
-    const id = Number(h.slice(5));
+    /* #card=ID 或 #card=ID@vX（时间机器深链：直接落到那一版的文本） */
+    const want = overlayHashParse(h);
+    const id = want && want.kind === "detail" ? want.id : NaN;
+    const asOf = want && want.kind === "detail" ? want.asOf || "" : "";
     return (async () => {
       try {
         await ensureData();
         /* fromHistory：这条 hash 已经在历史里，打开时不再重复推一条 */
-        if (recordOfId(id)) showDetail(id, undefined, true);
+        if (recordOfId(id)) showDetailAt(id, undefined, asOf, true);
         else setStatus("链接中的卡牌 id 不存在或已失效", "err");
       } catch (e) { setStatus("加载失败：" + (e as Error).message, "err"); }
     })();
@@ -393,6 +403,14 @@ function routeHash() {
       } catch (e) { clearSkeleton("view-skills"); setStatus("加载失败：" + (e as Error).message, "err"); }
     })();
   }
+  if (h.startsWith("kb=")) {
+    /* 资料库分区深链：#kb=decks&card=1101；先解析参数，数据就绪后按参数渲染 */
+    applyKbHash(h);
+    return (async () => {
+      try { await ensureData(); switchView("kb"); }
+      catch (e) { clearSkeleton("view-kb"); setStatus("加载失败：" + (e as Error).message, "err"); }
+    })();
+  }
   if (h.startsWith("q=")) {
     const q = h.slice(2);
     searchState.q = q;
@@ -407,9 +425,11 @@ function routeHash() {
     const st = parseBrowseHash(raw);
     if (st) {
       /* 开关与检索词跟着链接走（链接就是这一屏的快照），但不覆盖本机默认偏好（persist=false） */
-      const { u: uFlag, f: fFlag, q: qHash, ...rest } = st;
+      const { u: uFlag, f: fFlag, w: wFlag, a: aFlag, q: qHash, ...rest } = st;
       setShowUnbuildable(!!uFlag, false);
       setShowFavsOnly(!!fFlag);
+      setShowOwnedOnly(!!wFlag);
+      setBrowseAsOf(aFlag || "");
       searchState.q = qHash || "";
       Object.assign(browseState, rest);
     }
@@ -511,6 +531,8 @@ function routeHashSafe(): void {
 export function boot(): void {
   loadDraft();
   loadFavs();
+  loadOwned();
+  loadMatches();
   loadRecentCards();
   renderDraft();
   try {

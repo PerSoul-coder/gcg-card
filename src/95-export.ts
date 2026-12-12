@@ -10,6 +10,7 @@ import { activeDeck, draft, exportDecksBackup, mergeDecksBackup, renderDraftPane
 import { pruneFavs } from "./45-pool";
 import { showHelp } from "./90-detail";
 import { decodeRaw, encodeRaw } from "./10-codec";
+import { dsLatestVersion } from "./07-dataset";
 import { state } from "./data/state";
 import type { ExportCard, ExportChar } from "./types";
 import { API, LANG, imgFull, tagZh } from "./core/resources";
@@ -247,7 +248,8 @@ const EXPORT_ACTIONS: Array<{ id: string; label: string; hint?: string; run: () 
       toast("正在生成分享图…");
       void (async () => {
         const meta = activeDeckMeta();
-        const canvas = await renderShareCanvas(state.current!, { name: meta.name, note: meta.note, core: meta.core });
+        /* v3：带上页面地址（分享码二维码）与数据版本（页头徽标） */
+        const canvas = await renderShareCanvas(state.current!, { name: meta.name, note: meta.note, core: meta.core, href: location.href, version: dsLatestVersion() });
         const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, "image/png"));
         if (!blob) throw new Error("canvas 导出失败");
         download(`${fileStamp()}.png`, blob, "image/png");

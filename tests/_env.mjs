@@ -169,10 +169,19 @@ export function createTest({ data = readSources(), storage = null, window: win =
         assert, () => fails, conceptsExtra, ...Object.values(extra),
       ];
       try {
-        await new Function(...names, readAppSource() + harness)(...args);
+        const out = new Function(...names, readAppSource() + harness)(...args);
+        /* harness 的异步体必须被 return 出来，这里才等得到它。曾经有两个测试写成了
+           悬空的 `(async () => {...})()`：进程在第一个 await 之前就 finish() 退出，
+           于是它们一个断言都没跑却常年 PASS。悬空即判失败，不让这种空转再混过去。 */
+        if (out && typeof out.then === "function") await out;
+        else if (/\(async\s*(\(\)|[_$a-zA-Z][\w$]*)\s*=>/.test(harness)) {
+          console.error("  FAIL: harness 里的异步函数没有被 return，t.run 等不到它——测试在空转");
+          fails++;
+        }
       } catch (e) {
         /* 执行期异常也算失败：以前 harness 自己 process.exit(1)，现在交给这里统一收口 */
-        console.error("  执行异常:", e && e.stack ? e.stack.split("\n")[0] : e);
+        /* 带上出错行：harness 是拼接进大函数体的，只有行号能指出是哪条断言附近 */
+        console.error("  执行异常:", e && e.stack ? e.stack.split("\n").slice(0, 3).join("\n          ") : e);
         fails++;
       }
     },
