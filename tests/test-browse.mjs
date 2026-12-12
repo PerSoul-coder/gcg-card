@@ -150,6 +150,15 @@ return (async () => {
   assert(idOk, "排序：编号升序");
   Object.assign(browseState, { sort: "name", dir: 1 });
 
+  /* nextFrame：rAF 被节流时仍能通过定时器执行（分页补页依赖它） */
+  const nf = await new Promise(res => nextFrame(() => res(true)));
+  assert(nf === true, "nextFrame：无 rAF / rAF 被节流时经定时器执行");
+
+  /* 重置按钮：截至版本也算「非默认屏」（此前只看维度，时间机器模式下看不到重置） */
+  setBrowseAsOf("v3.3.0");
+  assert(browseBarHtml(browseState, facetCounts()).includes("data-breset"), "重置按钮：截至版本模式下出现");
+  setBrowseAsOf("");
+
   /* ===== 5b. 卡库分组：可构筑 / 对局实体与历史变体（默认折叠） ===== */
   const split = browseSplit();
   assert(split.all.length === pool.length && split.build.length + split.other.length === split.all.length,

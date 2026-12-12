@@ -1,5 +1,5 @@
 /* 47-skills.ts —— 技能索引：角色技能与装备牌特技的统一形状。 */
-import { dsReady, dsSkills } from "./07-dataset";
+import { dsSkills } from "./07-dataset";
 import { cardRecords, keyIdOf } from "./data/records";
 import { $ } from "./core/dom";
 import { costHtml, costText } from "./30-deps";
@@ -9,7 +9,7 @@ import { pinyinOf } from "./70-search";
 import { state } from "./data/state";
 import type { SkillEntry } from "./types";
 import { esc } from "./core/dom";
-import { rawIcon, ELE_ZH, dmgEleZh } from "./core/resources";
+import { rawIcon, dmgEleZh } from "./core/resources";
 import { nameKey, cardArtHtml, SKILL_TAG_ZH, SKILL_TAG_ORDER } from "./data/model";
 import { linkify } from "./40-concepts";
 import { backlinkHtml, navBar } from "./90-detail";

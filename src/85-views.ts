@@ -1,7 +1,7 @@
 /* 85-views.ts —— 卡面 / 列表视图与卡库浏览：筛选、分面、分页、瓦片渲染。 */
 import { R_STYLE, R_ZH, allReqs, depBadges, reqElement } from "./30-deps";
 import { recordOfId, isCharId, nameCmp, isEnemyId } from "./data/records";
-import { $ } from "./core/dom";
+import { $, nextFrame } from "./core/dom";
 import { safeReplaceState } from "./core/history";
 import { CAT_ORDER, clearBrowseFilters, descSnippet, hlText, loadRecent, nearNames, resultTypeLabel, searchCards, searchState, toggleSearchScope } from "./70-search";
 import { termEntries } from "./40-concepts";
@@ -417,7 +417,7 @@ const FILTER_DIMS: FilterDim[] = [
     allTitle: "按获取方式筛选（角色邀约 / 酒馆挑战 / 初始牌组 / 商店 / 活动 / 等级奖励）",
   },
   {
-    key: "ver", letter: "v", label: "版本", row: (st, facets) => verRow(st),
+    key: "ver", letter: "v", label: "版本", row: (st) => verRow(st),
     value: x => x.ver || null,
   },
   /* ---- 以下四个维度读构建期抽好的结构化字段（fx / aims / buff），运行时不再解析文本 ---- */
@@ -561,7 +561,8 @@ function asOfSets(ver: string): { ids: Set<number>; changed: Set<number> } {
   const changed = new Set<number>();
   const changes = historyData()?.changes || {};
   for (const [id, list] of Object.entries(changes)) {
-    if ((list || []).some(c => versionCmp(c.v, ver) > 0)) changed.add(Number(id));
+    /* 只有玩法/文案改动才算「旧版」；纯元数据修正（share id、引入版本等）不影响牌面 */
+    if ((list || []).some(c => c.kind !== "metadata" && versionCmp(c.v, ver) > 0)) changed.add(Number(id));
   }
   _asOfMemo.ver = ver; _asOfMemo.ids = ids; _asOfMemo.changed = changed;
   return { ids, changed };
@@ -826,7 +827,8 @@ function browseBarHtml(st: BrowseState, facets: Facets) {
       <option value="id"${st.sort === "id" ? " selected" : ""}>按编号</option></select>`;
   const dirBtn = `<button class="bg-dir" data-bdir="1" title="${st.dir < 0 ? "当前降序，点击升序" : "当前升序，点击降序"}">${st.dir < 0 ? "↑" : "↓"}</button>`;
   const activeCount = FILTER_DIMS.filter(d => st[d.key] !== "").length;
-  const dirty = activeCount > 0 || st.sort !== "name" || st.dir !== 1;
+  /* 重置按钮的显示条件与 dirtyBrowse 同口径：截至版本 / 拥有 / 收藏三种模式也算「非默认屏」 */
+  const dirty = activeCount > 0 || st.sort !== "name" || st.dir !== 1 || !!browseAsOf || showOwnedOnly || showFavsOnly;
   const toggle = `<button class="bg-toggle" data-btoggle="1" title="展开 / 收起多维筛选">${browseExpanded ? "收起筛选 ▴" : "筛选 ▾"}${activeCount ? `<b>${activeCount}</b>` : ""}</button>`;
   const reset = dirty ? `<button class="bg-reset" data-breset="1" title="清除全部筛选与排序">重置</button>` : "";
   /* 顶行（常驻）：筛选开关 + 已激活 chips（仅折叠态）+ 重置 + 排序 + 显示开关 + 计数 */
@@ -938,7 +940,7 @@ function browseVisibleIds() {
 }
 /* 「当前不是全库」的判定：任一筛选维度 / 排序 / 截至版本 / 拥有过滤生效即算。
    由注册表驱动——以前手写维度清单，漏了机制与获取两个维度（选了它们计数行却不标全库数）。 */
-const dirtyBrowse = () => FILTER_DIMS.some(d => browseState[d.key] !== "") || browseState.sort !== "name" || browseState.dir !== 1 || !!browseAsOf || showOwnedOnly;
+const dirtyBrowse = () => FILTER_DIMS.some(d => browseState[d.key] !== "") || browseState.sort !== "name" || browseState.dir !== 1 || !!browseAsOf || showOwnedOnly || showFavsOnly;
 
 /* ---------- 分页网格：按页挂载 + 视口外卸载 ----------
    把 600~1480 张瓦片一次性铺满 DOM，代价是近两万节点、几百张已解码位图，滚动时每帧
@@ -1013,7 +1015,7 @@ function pagerFillAhead(pg, margin, budget) {
     }
     pagerGrow(pg);
     if (left-- > 0) step();
-    else if (typeof requestAnimationFrame === "function") requestAnimationFrame(step);
+    else nextFrame(step);
   };
   step();
 }
@@ -1079,11 +1081,15 @@ function browseMaybeMore() {
   const run = () => {
     browseTick = false;
     if (state.currentView !== "browse" || searchState.q.trim()) return;
-    if (!hasIO) { pagerFillAhead(bPager, 3000, 1); pagerFillAhead(nbPager, 2000, 1); }
+    /* 兜底补页：不能只依赖 IntersectionObserver。它在部分 WebView / 后台页里
+       存在但回调迟迟不来，此时滚动不会触发任何加载，列表看起来「只有一页」。
+       pagerFillAhead 自身会检查哨兵距离，IO 正常时这里只是一次廉价的 getBoundingClientRect。 */
+    pagerFillAhead(bPager, 3000, 1);
+    pagerFillAhead(nbPager, 2000, 1);
     pagerSweep(bPager);
     pagerSweep(nbPager);
   };
-  if (typeof requestAnimationFrame === "function") requestAnimationFrame(run); else run();
+  nextFrame(run);
 }
 document.addEventListener("scroll", browseMaybeMore, { passive: true });
 if (typeof window.addEventListener === "function") {
@@ -1169,7 +1175,11 @@ $("view-browse").addEventListener("click", ev => {
     renderBrowse(); syncBrowseHash(); return;
   }
   if ((ev.target as HTMLElement).closest("[data-breset]")) {
+    /* 重置 = 回到默认屏：筛选、排序、收藏 / 拥有 / 截至版本三种模式一起清掉 */
     Object.assign(browseState, emptyBrowseFilters(), { sort: "name", dir: 1 });
+    setShowFavsOnly(false);
+    setShowOwnedOnly(false);
+    setBrowseAsOf("");
     renderBrowse(); syncBrowseHash(); return;
   }
   if ((ev.target as HTMLElement).closest("[data-sclear]")) { clearBrowseQuery(); return; }

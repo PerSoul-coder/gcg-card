@@ -5,11 +5,11 @@ import { ensureData } from "./20-data";
 import { idOfShare, recordOfId, nameOfId } from "./data/records";
 import { renderGrid, renderList, renderSummary } from "./85-views";
 import { state } from "./data/state";
-import { STORAGE_KEYS, tagZh, eleIcon } from "./core/resources";
+import { STORAGE_KEYS, eleIcon } from "./core/resources";
 import { esc, setStatus, actionToast } from "./core/dom";
 import { registerLayer } from "./core/layers";
 import { safeReplaceState } from "./core/history";
-import { pool } from "./45-pool";
+
 
 /* ---------- 历史 ---------- */
 function loadHistory() {

@@ -14,9 +14,9 @@ import { state } from "./data/state";
 import { ELE_ZH, tagZh, eleIcon, ICON_X, ICON_SWAP } from "./core/resources";
 import { overlayHashClear } from "./core/history";
 import { esc, setStatus, toast } from "./core/dom";
-import { TYPE_ZH, cardArtHtml } from "./data/model";
-import { decks } from "./80-deck";
-import { navBar, tip } from "./90-detail";
+import { cardArtHtml } from "./data/model";
+
+import { navBar } from "./90-detail";
 
 /* ---------- 多卡对比：选择态 ----------
    对比是"跨视图的临时选择"，独立于牌组草稿与检索状态：

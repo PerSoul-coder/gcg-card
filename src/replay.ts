@@ -277,6 +277,7 @@ function togglePlay(): void {
 }
 function load(raw: unknown): void {
   try {
+    stopPlay();
     const r = stepsOf(raw);
     if (!r.steps.length) throw new Error("日志里没有可用的暂停点");
     STEPS = r.steps; LOG_VER = r.version; at = 0;
@@ -305,7 +306,8 @@ window.addEventListener("DOMContentLoaded", () => {
   const input = $("file") as HTMLInputElement | null;
   if (input) input.addEventListener("change", () => {
     const f = input.files && input.files[0];
-    if (f) readFile(f).catch(failWith);
+    if (!f) return;
+    readFile(f).catch(failWith).finally(() => { try { input.value = ""; } catch (e) {} });
   });
   const drop = $("intro");
   if (drop) {

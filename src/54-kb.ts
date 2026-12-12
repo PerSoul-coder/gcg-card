@@ -19,7 +19,7 @@ import { recordOfId, keyIdOf, nameOfId, charRecords } from "./data/records";
 import { pool } from "./45-pool";
 import { toggleFav } from "./45-pool";
 import { browseTile } from "./85-views";
-import { showDetail, showDetailAt } from "./90-detail";
+import { overlayClose, showDetail, showDetailAt } from "./90-detail";
 import { activeDeckId, decks, draftAdd, importDeckAs } from "./80-deck";
 import { clearOwned, isOwned, owned } from "./data/ownership";
 import { addMatch, clearMatches, fmtMatchTime, matchStats, matches, removeMatch } from "./data/matches";
@@ -204,7 +204,7 @@ function rulesResultsHtml(): string {
 /* ============================================================
    社区牌组
    ============================================================ */
-function deckCardsHtml(c: number[], a: number[]): string {
+function deckCardsHtml(_c: number[], a: number[]): string {
   const pairs = pairsOf(a);
   /* 按类型分组的一行行文字 chip：30 张牌不铺图（图片量太大），点名字进详情 */
   const byType = new Map<string, string[]>();
@@ -216,7 +216,7 @@ function deckCardsHtml(c: number[], a: number[]): string {
   }
   return `<div class="kb-deckcards">${[...byType.entries()].map(([t, l]) => `<div><small>${esc(t)} ${l.length}</small>${l.join("")}</div>`).join("")}</div>`;
 }
-function deckActs(dataSdk: string, i: number, c: number[], a: number[]): string {
+function deckActs(dataSdk: string, i: number): string {
   return `<span class="kb-deckacts">
     <button class="lbtn" data-kbcode="${dataSdk}:${i}" title="按牌组内容重新生成分享码并复制">分享码</button>
     <button class="lbtn primary" data-kbload="${dataSdk}:${i}" title="把这套牌组导入为一个新的牌组（之后可在牌组管理里修改）">载入牌组</button></span>`;
@@ -228,7 +228,7 @@ function deckRowHtml(d: SquareDeck, i: number): string {
       <button class="kb-deckav" data-kbd="${i}" title="${open ? "收起牌表" : "展开牌表"}">${avatars(d.c)}</button>
       <button class="kb-deckmain" data-kbd="${i}"><b>${esc(d.t || "未命名牌组")}</b>
         <small>${esc(d.u || "匿名")} · ${deckDay(d.d)}${d.l ? ` · 赞 ${d.l}` : ""}${d.v ? ` · 浏览 ${d.v}` : ""}</small></button>
-      ${deckActs("sq", i, d.c, d.a)}
+      ${deckActs("sq", i)}
     </div>${open ? deckCardsHtml(d.c, d.a) : ""}</div>`;
 }
 function kqmRowHtml(d: KqmDeck, i: number): string {
@@ -239,7 +239,7 @@ function kqmRowHtml(d: KqmDeck, i: number): string {
       <button class="kb-deckav" data-kbd="${i}" title="${open ? "收起牌表" : "展开牌表"}">${avatars(d.c)}</button>
       <button class="kb-deckmain" data-kbd="${i}"><b>${esc(d.name)}</b>
         <small>版本 ${esc(d.ver)}${d.tags.length ? " · " + d.tags.map(esc).join(" / ") : ""}${names(d.c) ? " · " + esc(names(d.c)) : ""}</small></button>
-      ${deckActs("kqm", i, d.c, d.a)}
+      ${deckActs("kqm", i)}
     </div>
     ${open ? `${d.note ? `<div class="dtext kb-note">${esc(d.note.slice(0, 400))}${d.note.length > 400 ? "…" : ""}</div>` : ""}
       ${d.good.length || d.bad.length ? `<div class="kb-matchup">${d.good.length ? `<span><b>好打</b>${d.good.map(id => `<button class="blchip" data-goto="${id}">${esc(nameOfId(id))}</button>`).join("")}</span>` : ""}${d.bad.length ? `<span><b>难打</b>${d.bad.map(id => `<button class="blchip" data-goto="${id}">${esc(nameOfId(id))}</button>`).join("")}</span>` : ""}</div>` : ""}
@@ -336,8 +336,8 @@ function metaResultsHtml(): string {
   const list = newsItems(k || undefined).slice().sort((a, b) => b.at - a.at);
   const shown = list.slice(0, 30 + kbState.more);
   const hotBlock = (!k || k === "hotmode") && hotSorted.length
-    ? `<div class="sk-sec">热斗模式档期 <small>${hotSorted.length} 期${live ? ` · ${live} 期进行中` : ""}</small></div><div class="kb-hotlist">${hotSorted.slice(0, 3 + Math.min(kbState.more, 20)).map(hotCardHtml).join("")}</div>
-       ${hotSorted.length > 3 + Math.min(kbState.more, 20) ? `<button class="kb-more" data-kbmore="1">更早的档期（还有 ${hotSorted.length - 3 - Math.min(kbState.more, 20)} 期）</button>` : ""}`
+    ? `<div class="sk-sec">热斗模式档期 <small>${hotSorted.length} 期${live ? ` · ${live} 期进行中` : ""}</small></div><div class="kb-hotlist">${hotSorted.slice(0, 3 + kbState.more).map(hotCardHtml).join("")}</div>
+       ${hotSorted.length > 3 + kbState.more ? `<button class="kb-more" data-kbmore="1">更早的档期（还有 ${hotSorted.length - 3 - kbState.more} 期）</button>` : ""}`
     : "";
   return `${hotBlock}
     ${k !== "hotmode" || !hotSorted.length ? `<div class="sk-sec">公告与攻略 <small>${list.length} 条</small></div>
@@ -677,6 +677,8 @@ document.addEventListener("click", ev => {
   const b = (ev.target as HTMLElement).closest ? (ev.target as HTMLElement).closest("[data-kb]") as HTMLElement | null : null;
   if (!b) return;
   ev.stopPropagation();
+  /* 从详情弹层里点「看牌组」：先关弹层再切视图，否则资料库被盖在弹层下面 */
+  overlayClose();
   openKb(b.dataset.kb || "", { card: Number(b.dataset.kbcard) });
 });
 

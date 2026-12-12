@@ -4,7 +4,7 @@
    全量预缓存 / 清除，并给出用量估计。仅 https / localhost 可用（Cache API 的
    安全上下文要求）；file:// 单文件版自动降级为直连，界面里明说。
    缓存只是增强：任何一步失败都静默回落直连，不拖垮图片加载。 */
-import { $, esc, toast } from "./core/dom";
+import { $, toast } from "./core/dom";
 import { ICON_X } from "./core/resources";
 import { imgFull } from "./core/resources";
 import { pool } from "./45-pool";

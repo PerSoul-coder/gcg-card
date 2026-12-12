@@ -1,6 +1,6 @@
 /* 90-detail.ts —— 详情弹层与浮层栈：卡牌 / 概念 / 技能页与层级导航。 */
 import { KIND_ZH, backlinks } from "./50-backlinks";
-import { $ } from "./core/dom";
+import { $, nextFrame } from "./core/dom";
 import { copyLimit, draft, draftAdd, draftRemoveCard, draftRemoveChar } from "./80-deck";
 import { browseVisibleIds } from "./85-views";
 import { renderSkillView, showSkill, skillOf } from "./47-skills";
@@ -14,7 +14,7 @@ import { exportActionOf } from "./95-export";
 import { termEntries } from "./40-concepts";
 import { state } from "./data/state";
 import type { CostEntry, GcgRecord, OverlayEntry } from "./types";
-import { recordOfId, nameOfId, isCharId, isEnemyId, isShadowId, cardRecords, keyIdOf } from "./data/records";
+import { recordOfId, nameOfId, isCharId, isShadowId, cardRecords, keyIdOf } from "./data/records";
 import { isOwned, toggleOwned } from "./data/ownership";
 import { popularityOf, squareMeta } from "./data/community";
 import { similarCards } from "./88-compare";
@@ -23,7 +23,7 @@ import { CHANGE_KIND_ZH, FIELD_ZH, balanceChangesOf, historyVersions, isKnownVer
 import { esc, toast, copyText } from "./core/dom";
 import { registerLayer, syncScrollLock, setModalLayer } from "./core/layers";
 import { animateExit } from "./core/motion";
-import { overlayHashOf, overlayHashParse, overlayHashPush, overlayHashReplace, overlayHashBack, overlayHashCloseAll, overlayHashPop, overlayHashAdopt, overlayPushDepth, overlayHashClear } from "./core/history";
+import { overlayHashOf, overlayHashPush, overlayHashReplace, overlayHashBack, overlayHashCloseAll, overlayHashPop, overlayHashAdopt, overlayHashClear } from "./core/history";
 import { cardArtHtml, artFallback, artIconFail, artIconReady } from "./data/model";
 import { dataOrigins } from "./20-data";
 import { dsLatestVersion, dsSources, dsStats } from "./07-dataset";
@@ -224,6 +224,14 @@ function showDetail(id: number, ids?: number[], fromHistory = false) {
  *  fromHistory 与 showDetail 同义：这条 hash 已在浏览器历史里时不再推一条。 */
 export function showDetailAt(id: number, ids?: number[], ver = "", fromHistory = false): void {
   showDetail(id, ids, fromHistory);
+  if (ver && !isKnownVersion(ver)) {
+    /* 链接里的版本不在调整史里：显示最新，并把地址栏改回不带 @v 的形式（否则屏幕与链接对不上） */
+    toast(`版本 ${ver} 不在调整史里，已显示最新版本`, true);
+    const top = topView();
+    const h = top && top.kind === "detail" ? overlayHashOf(top) : null;
+    if (h) overlayHashReplace(h);
+    return;
+  }
   setDetailAsOf(ver);
 }
 /** 把当前详情切到某个历史版本（空串 / 未知版本 = 最新），并原地同步地址栏（不加历史条目）。 */
@@ -974,7 +982,7 @@ function scheduleArtSweep(): void {
   if (artSweepQueued) return;
   artSweepQueued = true;
   const run = () => { artSweepQueued = false; sweepArt(); };
-  if (typeof requestAnimationFrame === "function") requestAnimationFrame(run); else setTimeout(run, 0);
+  nextFrame(run);
 }
 document.addEventListener("load", ev => {
   const t = ev.target as HTMLImageElement | null;

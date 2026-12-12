@@ -57,7 +57,7 @@ function resolveLine(l: TILine, kind: "char" | "card"): void {
 /* ---------- 解析（纯函数） ---------- */
 /* 逐行剥修饰：〔依赖〕任意位置、尾缀（关联·天赋）、充能×N；数量前缀 2× / ×2 / 2x；
    有序列表残留（1. / 1、）一并容忍。剥完为空则整行忽略。 */
-function parseCardLine(line: string, kind: "char" | "card"): TILine | null {
+function parseCardLine(line: string, _kind: "char" | "card"): TILine | null {
   let s = line.trim();
   s = s.replace(/〔[^〕]*〕/g, " ").replace(/（[^）]*）\s*$/g, " ").replace(/充能\s*×?\s*\d+/g, " ");
   let count = 1;

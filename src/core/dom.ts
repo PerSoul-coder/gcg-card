@@ -86,3 +86,14 @@ function copyViaExecCommand(t: string): Promise<void> {
     ok ? resolve() : reject(new Error("复制失败"));
   });
 }
+
+/* ---------- 下一帧调度（rAF 的可靠退路） ----------
+   requestAnimationFrame 在部分 WebView / 被切到后台的页签里会被节流甚至暂停：
+   “下一帧再做”的分页补页、滚动调度、图片扫描会因此永远不执行（列表看起来只有一页）。
+   这里 rAF 与 100ms 定时器赛跑，先到者执行；正常浏览器仍是下一帧，异常环境最迟 100ms。 */
+export function nextFrame(fn: () => void): void {
+  let done = false;
+  const run = () => { if (done) return; done = true; fn(); };
+  try { if (typeof requestAnimationFrame === "function") requestAnimationFrame(run); } catch (e) { /* 无 rAF */ }
+  setTimeout(run, 100);
+}

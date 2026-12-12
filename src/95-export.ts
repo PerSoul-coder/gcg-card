@@ -1,6 +1,6 @@
 /* 95-export.ts —— 导出：JSON / CSV / 文本，字段形状是对外契约。 */
 import { allReqs, costText } from "./30-deps";
-import { recordOfId, shareOfId, keyIdOf } from "./data/records";
+import { recordOfId, shareOfId } from "./data/records";
 import { $, copyText } from "./core/dom";
 import { skillsOf } from "./47-skills";
 import { showDeckDiff } from "./88-compare";
@@ -13,7 +13,7 @@ import { decodeRaw, encodeRaw } from "./10-codec";
 import { dsLatestVersion } from "./07-dataset";
 import { state } from "./data/state";
 import type { ExportCard, ExportChar } from "./types";
-import { API, LANG, imgFull, tagZh } from "./core/resources";
+import { API, LANG, imgFull } from "./core/resources";
 import { toast } from "./core/dom";   /* copyText 已在上面与 $ 一并导入 */
 import { registerLayer } from "./core/layers";
 

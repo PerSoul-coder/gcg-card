@@ -12,7 +12,7 @@ import { loadRecentCards, pruneRecentCards, refreshRecentStrip } from "./46-rece
 import { termEntries } from "./40-concepts";
 import { skillOf, showSkill, renderSkillsView } from "./47-skills";
 import { beginRenameDeck, closeDraftPanel, deleteDeckById, draftClear, draftEncode, draftLoadCurrent, draftRemoveCard, draftRemoveChar, draftSetCount, duplicateDeck, loadDraft, newDeck, pruneDraft, renderDraft, renderDraftPanel, syncFromActive, toggleDraftPanel } from "./80-deck";
-import { overlayOpen, showDetail, showDetailAt, showHelp, showTermModal, syncOverlayToHash, lightboxOpen, lightboxStep, closeLightbox, renderOverlay } from "./90-detail";
+import { overlayOpen, showDetail, showDetailAt, showHelp, showTermModal, syncOverlayToHash, lightboxOpen, lightboxStep, closeLightbox } from "./90-detail";
 import { state } from "./data/state";
 import { recordOfId } from "./data/records";
 import { ICON_AUTO, ICON_DB, ICON_FONT, ICON_HELP, ICON_MOON, ICON_RANDOM, ICON_SUN, SAMPLE, STORAGE_KEYS } from "./core/resources";
@@ -22,7 +22,7 @@ import { showTextImport } from "./98-textimport";
 import { showCacheManager } from "./49-cache";
 import { setStatus, toast, copyText } from "./core/dom";
 import { dataReady } from "./20-data";
-import { backlinks } from "./50-backlinks";
+
 import { applyKbHash, bindKbSwitch, renderKbView } from "./54-kb";
 import { refreshSuggest } from "./70-search";
 
@@ -131,12 +131,21 @@ const VIEW_RENDER = { grid: renderGrid, list: renderList, browse: renderBrowse, 
 const DATA_VIEWS: Record<string, string> = { browse: "view-browse", skills: "view-skills", kb: "view-kb" };
 /* 资料库要切页签，而页签切换住在这里：模块互相引用，延迟绑定（54-kb 不在求值期取用） */
 bindKbSwitch(switchView);
+/* 是否已经渲染过任何一个视图：深链 #card= / #t= 打开弹层前要先铺一层背景，
+   但只在首次启动时做——用户正在浏览时点开一张卡，不该把背景切回上次的视图。 */
+let viewShown = false;
 function switchView(name) {
   /* 卡库是主入口：未知视图一律落到 browse，而不是「空牌组的卡面」 */
   if (!VIEW_RENDER[name]) name = "browse";
   state.currentView = name;
   document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x.dataset.view === name));
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + name));
+  /* 窄屏页签条是横向滚动：切到靠右的页签时把它滚进可视区，否则像是点空了 */
+  const tabBar = document.getElementById("tabs");
+  const activeTab = document.querySelector(".tab.active") as HTMLElement | null;
+  if (tabBar && activeTab && tabBar.scrollWidth > tabBar.clientWidth) {
+    tabBar.scrollLeft = Math.max(0, activeTab.offsetLeft - 8);
+  }
   /* 牌组操作条（分享码 / 导出 / 牌组工具）只属于牌组视图，由 CSS 按 body[data-view]
      决定显隐——样式跟着视图走，不靠每个入口记得调 */
   document.body.dataset.view = name;
@@ -160,6 +169,7 @@ function switchView(name) {
     ensureData().then(render).catch(e => { clearSkeleton(skelBox); setStatus("数据加载失败：" + e.message, "err"); });
     return;
   }
+  viewShown = true;
   render();
 }
 /* 骨架屏的失败出口：shimmer 占位只有成功路径（渲染函数整体覆盖 innerHTML）
@@ -364,6 +374,8 @@ onDataReady(() => { pruneDraft(); pruneFavs(); pruneRecentCards(); pruneOwned();
 /* hash → 视图/动作。启动时执行一次；之后由 hashchange / popstate 驱动。 */
 function routeHash() {
   routedHash = location.hash;
+  /* 进入任何一个有效路由先清掉上一条错误横幅：旧错误（如坏链接提示）不该挂在新页面上 */
+  setStatus("");
   const raw = location.hash.replace(/^#/, "").trim();
   /* 畸形转义（如 #b=g=%zz）按原样路由：URIError 不该炸断路由（popstate 内同样防） */
   let h = raw;
@@ -376,6 +388,8 @@ function routeHash() {
     return (async () => {
       try {
         await ensureData();
+        /* 首次启动的深链：先把底下的视图渲染出来，否则关掉弹层只剩空页面 */
+        if (!viewShown) restoreView();
         /* fromHistory：这条 hash 已经在历史里，打开时不再重复推一条 */
         if (recordOfId(id)) showDetailAt(id, undefined, asOf, true);
         else setStatus("链接中的卡牌 id 不存在或已失效", "err");
@@ -387,6 +401,7 @@ function routeHash() {
     return (async () => {
       try {
         await ensureData();
+        if (!viewShown) restoreView();
         if (termEntries(name).length) showTermModal(name, true);
         else setStatus("链接中的概念不存在或已失效", "err");
       } catch (e) { setStatus("加载失败：" + (e as Error).message, "err"); }

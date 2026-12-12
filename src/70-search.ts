@@ -67,12 +67,12 @@ const normCompact = s => String(s || "").normalize("NFKC").toLowerCase().replace
    全拼与首字母——曾有独立的 pinyin.js（names + 逐字兜底表，126KB）原样打进
    每个产物，数据集既然人手一份压缩包，它就没有存在意义了。 */
 import { DATASET } from "./07-dataset";
-import { state } from "./data/state";
+
 import type { PoolEntry, SearchHit, SuggestHit } from "./types";
 import { STORAGE_KEYS, eleIcon } from "./core/resources";
 import { esc, toast } from "./core/dom";
-import { typeZhOf, nameKey } from "./data/model";
-import { buildPool } from "./45-pool";
+import { nameKey } from "./data/model";
+
 let pyIndex: Map<string, { full: string; initials: string } | null> | null = null;
 let pyIndexFor: unknown = null;
 function pyIndexOf(): Map<string, { full: string; initials: string } | null> {

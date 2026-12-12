@@ -41,7 +41,7 @@ export function deckAnalysis(d: Draft = draft, ver = ""): DeckAnalysis {
   const teamEls = [...new Set(chars.map(c => c.stats.element).filter(Boolean))];
   const cardList = [...d.cards];
   const total = cardList.reduce((a, [, c]) => a + c, 0);
-  let dice = 0, zero = 0, combat = 0, support = 0, weapons = 0, artifacts = 0, energyCards = 0;
+  let dice = 0, zero = 0, combat = 0, support = 0, weapons = 0, artifacts = 0;
   let maxHit = 0, heals = 0, shields = 0;
   let evo: string[] = [];
   const offElement = new Map<string, string[]>();
@@ -55,7 +55,6 @@ export function deckAnalysis(d: Draft = draft, ver = ""): DeckAnalysis {
     if (e.typeZh === "支援牌") support += count;
     if (e.stats.tagsRaw.includes("GCG_TAG_WEAPON")) weapons += count;
     if (e.stats.tagsRaw.includes("GCG_TAG_ARTIFACT")) artifacts += count;
-    if (e.stats.energy > 0) energyCards += count;
     if (e.fx) {
       maxHit = Math.max(maxHit, e.fx.d || 0);
       if (e.fx.h) heals += count;

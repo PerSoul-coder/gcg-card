@@ -1,16 +1,16 @@
 /* 80-deck.ts —— 牌组草稿：增删、份数上限、持久化与分享码生成。 */
 import { costText, deckReqMet, reqGapText } from "./30-deps";
-import { recordOfId, shareOfId, nameOfId, isCharId } from "./data/records";
+import { recordOfId, shareOfId, isCharId } from "./data/records";
 import { $ } from "./core/dom";
 import { decodeRaw, encodeRaw } from "./10-codec";
 import { syncTileQty } from "./85-views";
-import { pool, addFavs, favs } from "./45-pool";
+import { addFavs, favs } from "./45-pool";
 import { state } from "./data/state";
 import { deckAnalysis } from "./82-doctor";
 import { STORAGE_KEYS, imgIcon, eleIcon, ICON_X, ICON_PLUS, ICON_STAR } from "./core/resources";
 import { esc, toast } from "./core/dom";
 import { registerLayer, setModalLayer } from "./core/layers";
-import { TYPE_ZH } from "./data/model";
+
 import { historyVersions } from "./data/history";
 import { addOwned, isOwned, owned } from "./data/ownership";
 import { addMatches, matches } from "./data/matches";

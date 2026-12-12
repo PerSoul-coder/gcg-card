@@ -20,7 +20,9 @@ export function registerPwa(): void {
     const hadController = !!navigator.serviceWorker.controller;
     let notified = false;
     const notify = () => {
-      if (notified || !navigator.serviceWorker.controller) return;
+      /* 首装：页面求值时没有控制器，SW claim 后也会触发 controllerchange——
+         那不是「新版本」，不该弹刷新提示。 */
+      if (notified || !hadController || !navigator.serviceWorker.controller) return;
       notified = true;
       actionToast("发现新版本", "刷新更新", () => location.reload());
     };
