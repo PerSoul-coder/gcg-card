@@ -151,7 +151,8 @@ for (const g of ds.terms || []) {
   const file = fileSlug(g.name);
   if (seenSlug.has(file)) { console.warn("  概念页文件名冲突，跳过：", g.name, "↔", seenSlug.get(file)); continue; }
   seenSlug.set(file, g.name);
-  const url = `${BASE}term/${file}`;
+  /* 文件名是中文；URL（canonical / sitemap / JSON-LD）必须百分号编码，否则 Pages 返回 400 */
+  const url = encodeURI(`${BASE}term/${file}`);
   const title = `${g.name} · 七圣召唤${main.typeZh ? " · " + main.typeZh : ""}`;
   const description = clip(text, 160);
   const body = `<h1>${esc(g.name)}</h1>
