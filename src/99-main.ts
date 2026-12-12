@@ -478,10 +478,15 @@ if (window.addEventListener) window.addEventListener("popstate", ev => {
   let h = "";
   try { h = decodeURIComponent(location.hash.replace(/^#/, "")).trim(); }
   catch (e) { h = location.hash.replace(/^#/, "").trim(); }
-  syncOverlayToHash(ev && ev.state && typeof ev.state.gi === "number" ? ev.state.gi : 0, overlayHashParse(h));
-  /* 非弹层 hash（#b= / #q= / 分享码）交回原路由；空 hash 只关弹层，不重放
-     （否则 restoreView 会把视图重置成本机上次视图） */
-  if (!overlayHashParse(h) && h) routeHashSafe();
+  const want = overlayHashParse(h);
+  syncOverlayToHash(ev && ev.state && typeof ev.state.gi === "number" ? ev.state.gi : 0, want);
+  /* 非弹层 hash（#b= / #q= / #kb= / 分享码）交回原路由；空 hash 只关弹层，不重放
+     （否则 restoreView 会把视图重置成本机上次视图）。
+     弹层 hash（#card / #t / #s）通常由 syncOverlayToHash 处理，但「从视图 hash 前进/后退
+     到弹层 hash」时栈里本就没有弹层，depth=0 → 什么也不会发生，地址栏有卡、屏幕还停在
+     资料库。这类情况要交回路由真正打开它（fromHistory 会避免重复推历史）。 */
+  if (want) { if (!overlayOpen()) routeHashSafe(); }
+  else if (h) routeHashSafe();
   /* 弹层全关时灯箱一并收掉：它是详情弹层的子面，不走历史——
      否则弹层关了灯箱还开着，滚动锁还挂在已经不可见的界面上 */
   if (!overlayOpen() && lightboxOpen()) closeLightbox();
