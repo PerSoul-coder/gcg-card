@@ -97,6 +97,8 @@ return (async () => {
   browseState.fxel = "冰";
   assert(browseFilter().every(x => (x.fx && x.fx.e || []).includes("冰")), "筛选：伤害类型=冰 只留下冰伤条目");
   browseState.fxel = "";
+  /* 「旧版」角标只认玩法/文案改动：纯元数据修正（如 302219 的 v6.5.0）不标 */
+  assert(!asOfSets("v6.0.0").changed.has(302219), "旧版角标：纯元数据改动不标记");
 
   /* ===== 7. 卡库「截至版本」与拥有过滤 ===== */
   const asOf = historyVersions()[0];
@@ -190,6 +192,14 @@ return (async () => {
   const eHtml = String(document.getElementById("detail").innerHTML || "");
   assert(eHtml.includes("PvE 魔物牌") && !eHtml.includes('data-act="draftToggle"'), "魔物详情：PvE 说明且不可加入牌组");
   state.overlayStack = [];
+
+  /* ===== 11b. 详情「看牌组」：先关弹层再切资料库 ===== */
+  showDetail(1101);
+  assert(overlayOpen(), "前置：详情弹层已打开");
+  openKb("decks", { card: 1101 });
+  assert(!overlayOpen() && state.currentView === "kb" && kbState.card === 1101,
+    "「看牌组」：弹层关闭、切到资料库并带上卡牌筛选");
+  kbState.card = null; kbState.trio = null;
 
   /* ===== 12. 资料库：八个分区都能渲染，深链可解析 ===== */
   assert(KB_SECTIONS.length === 8, "资料库八个分区");

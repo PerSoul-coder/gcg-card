@@ -317,6 +317,12 @@ return (async () => {
   let errMsg = "";
   try { draftEncode(); } catch (e) { errMsg = e.message; }
   assert(errMsg.includes("3 名角色"), "draftEncode 复用校验信息（空牌组拒绝生成）");
+  /* 同一角色不能带两次（社区导入 / 备份恢复可能带来重复角色） */
+  draft.chars = [1101, 1101, 1102];
+  errMsg = "";
+  try { draftEncode(); } catch (e) { errMsg = e.message; }
+  assert(errMsg.includes("角色不能重复"), "重复角色被构筑校验拒绝");
+  draftClear();
   /* 装满 3 角色 + 30 张后校验通过。选卡须无构筑门槛（天赋/共鸣/地区牌
      依赖特定角色），且避开秘传（整套限 1） */
   draftClear();

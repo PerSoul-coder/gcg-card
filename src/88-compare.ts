@@ -323,8 +323,9 @@ function distTable(label, keys, a, b) {
 function renderDeckDiffRes(res, showSame) {
   const da = deckDist(res.A), db = deckDist(res.B);
   const costKeys = ["0", "1", "2", "3", "4", "5+"];
-  const aCost = Object.fromEntries(costKeys.map((k, i) => [k, da.cost[i]]));
-  const bCost = Object.fromEntries(costKeys.map((k, i) => [k, db.cost[i]]));
+  /* 不用 Object.fromEntries（老内核没有）：手写循环成本可忽略 */
+  const aCost: Record<string, number> = {}, bCost: Record<string, number> = {};
+  costKeys.forEach((k, i) => { aCost[k] = da.cost[i]; bCost[k] = db.cost[i]; });
   const typeKeys = [...new Set([...Object.keys(da.type), ...Object.keys(db.type)])].sort((a, b) => a.localeCompare(b, "zh"));
   const shown = showSame ? res.rows : res.rows.filter(r => r.a !== r.b);
   const cardRows = shown.map(r => `<tr class="${r.a === 0 ? "added" : r.b === 0 ? "removed" : "changed"}">

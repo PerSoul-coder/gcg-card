@@ -103,7 +103,11 @@ export function deckAnalysis(d: Draft = draft, ver = ""): DeckAnalysis {
     const e = recordOfId(id);
     const m = e && /我方有角色已装备([^，。]+?)时，才能打出/.exec(e.desc.effect);
     if (!m) continue;
-    const need = [...m[1].matchAll(/「([^」]+)」/g)].map(x => x[1]);
+    /* 不用 String.matchAll（ES2020，Chrome 73+）：老内核上整段医生会直接抛错 */
+    const need: string[] = [];
+    const re = /「([^」]+)」/g;
+    let mm: RegExpExecArray | null;
+    while ((mm = re.exec(m[1]))) need.push(mm[1]);
     const has = need.some(tag => cardList.some(([cid]) => {
       const c = recordOfId(cid);
       return !!c && (c.typeZh === tag || (c.stats.tags || []).includes(tag));

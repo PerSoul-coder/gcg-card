@@ -218,6 +218,11 @@ function draftLoadCurrent() {
 function deckProblems(): Array<{ text: string; ids: number[] }> {
   const errs: Array<{ text: string; ids: number[] }> = [];
   if (draft.chars.length !== 3) errs.push({ text: `需要 3 名角色（当前 ${draft.chars.length}）`, ids: [] });
+  /* 同一角色不能带两次：草稿添加与社区导入都走这条校验（官方规则如此） */
+  if (new Set(draft.chars).size !== draft.chars.length) {
+    const dup = draft.chars.filter((id, i) => draft.chars.indexOf(id) !== i);
+    errs.push({ text: `角色不能重复（${dup.map(id => recordOfId(id)?.name || id).join("、")}）`, ids: dup });
+  }
   if (draftTotal() !== 30) errs.push({ text: `需要 30 张行动牌（当前 ${draftTotal()}）`, ids: [] });
   const legend = [...draft.cards].filter(([id]) => copyLimit(id) === 1);
   const legendCount = legend.reduce((a, [, c]) => a + c, 0);

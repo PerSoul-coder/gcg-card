@@ -73,6 +73,8 @@ function kbHash(): string {
 function syncKbHash(): void { safeReplaceState(null, kbHash()); }
 /** 从详情页「看牌组」等入口打开资料库（切换页签并带上筛选）。 */
 export function openKb(sec: string, extra: { ver?: string; card?: number | null; kind?: string } = {}): void {
+  /* 单一入口：从详情 / 帮助里跳过来时先收起弹层，否则资料库被盖在弹层下面 */
+  overlayClose();
   kbState.sec = secOf(sec).id;
   kbState.card = extra.card != null ? Number(extra.card) : null;
   kbState.trio = null;
@@ -677,8 +679,6 @@ document.addEventListener("click", ev => {
   const b = (ev.target as HTMLElement).closest ? (ev.target as HTMLElement).closest("[data-kb]") as HTMLElement | null : null;
   if (!b) return;
   ev.stopPropagation();
-  /* 从详情弹层里点「看牌组」：先关弹层再切视图，否则资料库被盖在弹层下面 */
-  overlayClose();
   openKb(b.dataset.kb || "", { card: Number(b.dataset.kbcard) });
 });
 

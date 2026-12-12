@@ -452,6 +452,10 @@ function variantsHtml(r: GcgRecord | null): string {
 }
 /* 样本热度：官方卡牌广场快照里的出现率。永远带样本量与快照日期，文案固定写「非胜率」。 */
 function popHtml(id: number): string {
+  /* 样本牌组只含可构筑的牌：魔物 / 对局实体 / 历史变体出现在样本里是不可能的，
+     给它们显示「都没有带它」是误导。 */
+  const rec = recordOfId(id);
+  if (!rec || rec.share == null) return "";
   const m = squareMeta();
   if (!m) return "";
   const p = popularityOf(id);
@@ -463,6 +467,9 @@ function popHtml(id: number): string {
 }
 /* 相似卡牌：同类同费 + 效果相近（伤害类型 / 治疗 / 护盾），与对比面板的替换建议同一算法 */
 function similarHtml(id: number): string {
+  /* 不可构筑的条目（魔物 / 实体 / 变体）不参与「替换候选」——它们本来就不在牌组里 */
+  const rec = recordOfId(id);
+  if (!rec || rec.share == null) return "";
   const list = similarCards(id, 6);
   if (!list.length) return "";
   return `<div class="drel dsim"><b>相似卡牌</b><span class="blchips">${list.map(s => `<button class="blchip" data-goto="${s.id}" title="${esc(s.why)}">${esc(s.name)}</button>`).join("")}</span></div>`;

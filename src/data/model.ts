@@ -74,9 +74,11 @@ export const SKILL_TAG_ORDER = [
 
 /* 原始类型 → 基础译名（兼容老代码里的 TYPE_ZH[e.type] 查表；值由 TYPE_SPEC 派生，
    不再有第二份字面量，避免两处标签各改一半） */
-export const TYPE_ZH: Record<string, string> = Object.fromEntries(
-  Object.entries(TYPE_SPEC).map(([k, v]) => [k, v.zh]),
-);
+export const TYPE_ZH: Record<string, string> = (() => {
+  const out: Record<string, string> = {};
+  for (const k of Object.keys(TYPE_SPEC)) out[k] = TYPE_SPEC[k].zh;
+  return out;
+})();
 
 /* 卡库的固定顺序：先可构筑的牌，再对局实体 */
 export const TYPE_ORDER = [
