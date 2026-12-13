@@ -159,6 +159,11 @@ return (async () => {
   assert(trios.length && trios.every(t => t.c.length === 3 && t.n > 0), "三人组统计");
   const code = deckCodeOf(sq[0].c, sq[0].a);
   assert(code && decodeRaw(code).length === 33, "社区牌组可重建为 33 槽分享码");
+  /* 牌组医生的「社区参照」：自身牌组必然以 100% 相近度排在首位，且分数有界 */
+  const near = nearestDecks(sq[0].c, [...new Set(pairsOf(sq[0].a).map(([id]) => id))], 3);
+  assert(near.length === 3 && near[0].score > .95, "社区参照：原样本自身命中 100% 相近度（" + Math.round(near[0].score * 100) + "%）");
+  assert(near.every(x => x.score <= 1 && x.deck.c.length === 3), "社区参照：分数 ≤1 且样本结构完整");
+  assert(nearestDecks([], []).length === 0, "社区参照：空牌组不返回参照");
   const kqm = kqmDecks()[0];
   assert(kqm && kqmCode(kqm), "KQM 牌组可映射为分享码");
   const hot = hotModes();

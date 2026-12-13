@@ -144,6 +144,8 @@ export const ICON_DB = actionSvg("M5 4.5h10v11H5zM5 8.5h10M5 12h10");
 export const ICON_RANDOM =
   `<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="5.6" cy="5.6" r="1.05" fill="currentColor"/><circle cx="10.4" cy="5.6" r="1.05" fill="currentColor"/><circle cx="8" cy="8" r="1.05" fill="currentColor"/><circle cx="5.6" cy="10.4" r="1.05" fill="currentColor"/><circle cx="10.4" cy="10.4" r="1.05" fill="currentColor"/></svg>`;
 export const ICON_HELP = actionSvg("M6 6a2 2 0 1 1 2.6 1.9c-.6.2-.6.8-.6 1.3v.3M8 12.2v.2M2.5 8a5.5 5.5 0 1 0 11 0 5.5 5.5 0 0 0-11 0Z");
+/* 全局搜索 / 指令面板：放大镜（与卡库检索框同一语义） */
+export const ICON_SEARCH = actionSvg("M7 1.8a5.2 5.2 0 1 0 0 10.4 5.2 5.2 0 0 0 0-10.4Zm3.9 9.1L14 14");
 export const ICON_LINK = actionSvg("M6.5 9.5l3-3M7 5.5 8.6 3.9a2.4 2.4 0 0 1 3.4 3.4L10.4 8.9M9 10.5 7.4 12.1a2.4 2.4 0 0 1-3.4-3.4L5.6 7.1");
 export const ICON_SUN =
   `<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.2v1.8M8 13v1.8M1.2 8H3M13 8h1.8M3.2 3.2l1.3 1.3M11.5 11.5l1.3 1.3M12.8 3.2l-1.3 1.3M4.5 11.5l-1.3 1.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;

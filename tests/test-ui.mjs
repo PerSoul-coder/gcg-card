@@ -89,7 +89,7 @@ assert(/ev\.key === "1"\) switchView\("browse"\)/.test(mainSrc), "快捷键 1 = 
 assert(/ev\.key === "2"\) switchView\("grid"\)/.test(mainSrc), "快捷键 2 = 牌组卡面");
 assert(/ev\.key === "3"\) switchView\("list"\)/.test(mainSrc), "快捷键 3 = 牌组列表");
 assert(/ev\.key === "4"\) switchView\("skills"\)/.test(mainSrc), "快捷键 4 = 技能图鉴");
-assert(/bottom: 快捷键|快捷键：1 卡库/.test(html), "页脚快捷键说明与实际一致");
+assert(/快捷键：Ctrl\+K/.test(html) && /1 卡库/.test(html), "页脚快捷键说明与实际一致（含 Ctrl+K 指令面板）");
 
 /* ===== 6. 首屏不替用户做决定 ===== */
 const emptyHashBranch = (mainSrc.match(/空 hash[\s\S]{0,400}?\}\)\(\);/) || [""])[0];

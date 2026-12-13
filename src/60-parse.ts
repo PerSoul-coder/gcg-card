@@ -73,11 +73,11 @@ function parseShareIds(code) {
 }
 
 /* ---------- 解析主流程（分享码 → 牌组） ---------- */
-async function decodeAndRender(code: string, opts: { noHash?: boolean; noHistory?: boolean } = {}) {
+async function decodeAndRender(code: string, opts: { noHash?: boolean; noHistory?: boolean; silent?: boolean } = {}) {
   code = code.trim();
   if (!code) return;
   $<HTMLInputElement>("btnDecode").disabled = true;
-  setStatus(`<span class="spin"></span>解析中…`);
+  if (!opts.silent) setStatus(`<span class="spin"></span>解析中…`);
   try {
     await ensureData();
     const { charIds, cardIds, countMap } = parseShareIds(code);
@@ -116,11 +116,11 @@ async function decodeAndRender(code: string, opts: { noHash?: boolean; noHistory
     /* 摘要只属于「卡面视图」：在卡库/列表里解析牌组不应把整块摘要顶到标签栏上方 */
     $("summary").style.display = state.currentView === "grid" ? "block" : "none";
     (["btnCopyCode", "btnCopyLink", "btnExport"] as const).forEach(b => $<HTMLButtonElement>(b).disabled = false);
-    setStatus(`解析成功：3 名角色 + ${cardIds.length} 张行动牌（去重 ${countMap.size} 种）`, "ok");
+    if (!opts.silent) setStatus(`解析成功：3 名角色 + ${cardIds.length} 张行动牌（去重 ${countMap.size} 种）`, "ok");
     if (!opts.noHash) safeReplaceState(null, "#" + code);   /* Safari 限速超限时丢地址栏同步，不中断解析 */
-    if (!opts.noHistory) pushHistory({ code, chars: state.current!.chars.map(c => ({ name: c.name, el: c.element })) });
+    if (!opts.noHistory && !opts.silent) pushHistory({ code, chars: state.current!.chars.map(c => ({ name: c.name, el: c.element })) });
   } catch (e) {
-    setStatus(`解析失败：${(e as Error).message}`, "err");
+    if (!opts.silent) setStatus(`解析失败：${(e as Error).message}`, "err");
   } finally {
     $<HTMLInputElement>("btnDecode").disabled = false;
   }

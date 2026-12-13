@@ -1539,8 +1539,9 @@ html[data-theme="light"] .noart[data-kind="enemy"] { --shell-c: #7a3fa0; --shell
 /* 窄屏页签：五个页签要在一行内放下（此前在 390px 下换行，最后一个「资料库」独占一行
    并留出整条空行）。收窄内边距与间距，不缩小字号。 */
 @media (max-width: 430px) {
-  .tabs { gap: 4px; }
-  .tab { padding: 10px 10px; letter-spacing: .5px; }
+  /* 390px 下五个页签刚好差约 20px：把左右内边距再收 2px/侧，整行不再横向截断 */
+  .tabs { gap: 2px; }
+  .tab { padding: 10px 8px; letter-spacing: 0; }
 }
 /* 窄屏页签改横向滚动（与资料库分区条同一模式）：五个页签不换行，也不缩小可读性；
    换行会把最后一个页签挤到第二行，留下一条只有左边一个按钮的空白行。 */
@@ -1549,3 +1550,111 @@ html[data-theme="light"] .noart[data-kind="enemy"] { --shell-c: #7a3fa0; --shell
   .tabs::-webkit-scrollbar { display: none; }
   .tab { flex: none; }
 }
+
+/* ===== 详情版式 v3 =====
+   问题不是「字号大」，而是所有控件、标签、事实行都在争同一行：
+   旧版把翻页 / 版本 / 加入 / 对比 / 收藏 / 拥有 / 分享 / 链接 / 关闭 全塞进右上角，
+   390px 下折成两行并顶到标题前面。这里做四件事：
+   1) 顶栏只保留「翻页 / 版本 / 关闭」，其余动作下移到标题与标签下方；
+   2) 获取 / 目标 / 状态 / 热度合并成一块事实区，用留白而不是分割线区分；
+   3) 桌面加宽到 1000px、卡面 280px，正文列获得足够行长；
+   4) 窄屏动作行整行铺开，不再与标题抢位置。 */
+.detail.card-detail { max-width: 1000px; gap: 28px; padding: 26px 26px 28px; }
+.detail.card-detail .dimg { flex: 0 0 280px; }
+.detail.card-detail h2 { padding-right: 235px; font-size: var(--fs-22); line-height: 1.3; }
+.detail.card-detail .dsub { margin: 3px 0 0; }
+.detail.card-detail .meta { gap: 7px; margin: 13px 0 0; }
+.detail .dacts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 13px 0 15px; padding: 12px 0 14px; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); }
+.detail .dacts .jbtn { padding: 8px 20px; border-radius: 8px; font-size: var(--fs-13); font-weight: bold; color: #fff; border: 1px solid var(--gold-edge); background: linear-gradient(180deg, var(--gold-deeper), var(--gold-deepest)); }
+.detail .dacts .jbtn:hover { background: linear-gradient(180deg, var(--gold-deeper-h), var(--gold-deepest-h)); }
+.detail .dacts .jbtn.in { color: var(--gold); font-weight: normal; background: linear-gradient(180deg, var(--btn-a), var(--btn-b)); border-color: var(--gold-dim); }
+.detail .dacts .lbtn { display: inline-flex; align-items: center; gap: 4px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg2); color: var(--text-3); font-size: var(--fs-12); }
+.detail .dacts .lbtn:hover { color: var(--gold); border-color: var(--gold-dim); }
+.detail .dacts .lbtn.on { color: var(--gold); border-color: var(--gold-dim); background: var(--gold-6); }
+.detail .dacts .lbtn.own.on { color: var(--ok); border-color: var(--ok); }
+.detail .dacts .dact-utils { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; padding-left: 10px; border-left: 1px solid var(--line); }
+.detail .dacts .dact-utils .lbtn { padding: 7px 8px; border-color: transparent; background: none; color: var(--dim); }
+.detail .dacts .dact-utils .lbtn:hover { color: var(--gold); border-color: var(--gold-dim); }
+.detail .dfacts { margin: 15px 0 6px; padding: 2px 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.024); }
+.detail .dfacts > .drel { margin: 0; padding: 9px 0; border-top: 1px solid var(--line-soft); align-items: flex-start; }
+.detail .dfacts > .drel:first-child { border-top: 0; }
+.detail .dfacts .drel > b { flex: 0 0 5.2em; padding-top: 1px; white-space: nowrap; }
+.detail .dfacts .drel.dbuff { align-items: center; }
+.detail .dfacts .dpop { row-gap: 4px; }
+.detail .dfacts .dnote { margin: 4px 0 7px; }
+.detail.card-detail .dstory { margin: 16px 0 2px; padding: 2px 0 2px 12px; border-left: 2px solid var(--gold-30); color: var(--dim); line-height: 1.9; }
+.detail.card-detail .sk-sec { margin: 22px 0 8px; font-size: var(--fs-12); letter-spacing: 1.5px; }
+.detail.card-detail .skill { margin-bottom: 12px; padding: 12px 14px; border-radius: 12px; }
+.detail.card-detail .skill .skhead { gap: 8px; margin-bottom: 6px; }
+.detail.card-detail .skill .skdesc { line-height: 1.9; }
+/* 窄屏：动作行铺满整行，主行动先占满一行；卡面收窄到 200px，
+   让标题 / 标签 / 动作都在首屏内出现。 */
+@media (max-width: 700px) {
+  .detail.card-detail { gap: 14px; padding: 16px 14px 20px; max-width: none; }
+  .detail.card-detail .dimg { flex: none; width: 200px; max-width: 200px; margin: 0 auto; }
+  .detail.card-detail h2 { padding-right: 0; font-size: var(--fs-20); }
+  .detail .dacts { gap: 6px; margin: 10px 0 12px; padding: 10px 0 12px; }
+  .detail .dacts .jbtn { flex: 1 1 100%; text-align: center; }
+  .detail .dacts .lbtn { flex: 0 1 auto; justify-content: center; padding: 8px 10px; }
+  .detail .dacts .dact-utils { flex: 0 0 auto; margin-left: auto; padding-left: 0; border-left: 0; }
+  .detail .dacts .dact-utils .lbtn { flex: 0 0 auto; }
+  .detail .dfacts { padding: 2px 12px; }
+  .detail .dfacts > .drel { flex-direction: column; gap: 4px; align-items: flex-start; }
+  .detail .dfacts .drel > b { flex: none; }
+  /* 状态行在窄屏保持「图标 + 状态」一行，说明另起一行占满宽度；
+     否则圆图标居中占一行，长状态文本又被挤成窄条。 */
+  .detail .dfacts .drel.dbuff { flex-direction: row; align-items: center; flex-wrap: wrap; }
+  .detail .dfacts .drel.dbuff .rtxt { flex: 1 1 100%; }
+}
+/* 窄屏页头：副标题是功能关键词串，占用三行且不承担导航功能；收起它让出首屏。 */
+@media (max-width: 700px) {
+  header .sub { display: none; }
+}
+
+/* ===== 全局指令面板（Ctrl/Cmd+K） =====
+   一个入口同时回答「找什么」和「做什么」：卡牌 / 概念检索复用 70-search 的排序，
+   页面与工具动作由 99-main 注册。这样新增功能挂一条命令即可被发现，
+   不必继续往页头堆图标，也不必在每个界面复制入口。 */
+#palette { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 70; display: none; padding: 9vh 16px 16px; align-items: flex-start; justify-content: center; }
+#palette.show { display: flex; }
+.pal-scrim { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: var(--scrim); background: color-mix(in srgb, var(--scrim) 74%, transparent); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+.pal-panel { position: relative; display: flex; flex-direction: column; width: min(640px, 100%); max-height: min(72vh, 660px); max-height: min(72dvh, 660px); overflow: hidden; border: 1px solid var(--gold-45); border-radius: 14px; background: linear-gradient(180deg, var(--panel2), var(--panel)); box-shadow: var(--elev-4), 0 0 0 1px rgba(0,0,0,.3); }
+.pal-search { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.pal-search .ico { flex: none; width: 18px; height: 18px; color: var(--gold); }
+.pal-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--text); font-size: var(--fs-16); letter-spacing: .3px; }
+.pal-search input::placeholder { color: var(--faint); }
+.pal-search kbd { flex: none; padding: 2px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg2); color: var(--dim); font-size: var(--fs-11); font-family: inherit; }
+.pal-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 6px; }
+.pal-group { padding: 10px 10px 4px; color: var(--gold-dim); font-size: var(--fs-11); letter-spacing: 2px; }
+.pal-item { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0; padding: 9px 10px; border: 0; border-radius: 8px; background: none; color: var(--text-2); text-align: left; font-size: var(--fs-13); cursor: pointer; }
+.pal-item:hover, .pal-item.active { background: var(--gold-6); color: var(--text); }
+.pal-item .pal-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--gold-45); }
+.pal-item .pal-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pal-item .pal-kind { flex: none; padding: 1px 7px; border: 1px solid var(--line); border-radius: 9px; color: var(--dim); font-size: var(--fs-11); }
+.pal-item .pal-sub { flex: none; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: var(--fs-11); }
+.pal-empty { padding: 26px 14px; color: var(--dim); text-align: center; font-size: var(--fs-13); }
+.pal-foot { display: flex; gap: 14px; justify-content: flex-end; padding: 8px 14px; border-top: 1px solid var(--line-soft); color: var(--faint); font-size: var(--fs-11); }
+@media (max-width: 700px) {
+  #palette { padding: 0; }
+  .pal-panel { width: 100%; max-height: 100%; border-radius: 0; border: 0; }
+  .pal-search { padding: 14px 14px; }
+  .pal-search kbd { display: none; }
+  .pal-item { padding: 11px 10px; }
+  .pal-item .pal-sub { max-width: 38%; }
+}
+
+/* ===== 牌组医生 · 社区参照 =====
+   把「样本热度」从详情页的孤立数字，变成当前牌组可执行的下一步：
+   按角色与行动牌重合度找最接近的社区样本，直接载入副本对照。 */
+.ana-sim { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.ana-sim-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; color: var(--gold-dim); font-size: var(--fs-12); letter-spacing: 1px; }
+.ana-sim-head small { color: var(--dim); font-size: var(--fs-11); letter-spacing: 0; }
+.ana-sim-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line-soft); }
+.ana-sim-row:first-of-type { border-top: 0; }
+.ana-sim-load { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border: 0; background: none; color: var(--text-2); text-align: left; cursor: pointer; }
+.ana-sim-load:hover { color: var(--gold); }
+.ana-sim-load b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: normal; font-size: var(--fs-12); }
+.ana-sim-load small { flex: none; color: var(--dim); font-size: var(--fs-11); }
+.ana-sim-score { flex: none; color: var(--gold); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+.ana-sim-go { flex: none; padding: 2px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--text-3); font-size: var(--fs-11); cursor: pointer; }
+.ana-sim-go:hover { color: var(--gold); border-color: var(--gold-dim); }

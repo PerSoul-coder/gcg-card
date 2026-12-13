@@ -14,6 +14,7 @@ import { registerLayer, setModalLayer } from "./core/layers";
 import { historyVersions } from "./data/history";
 import { addOwned, isOwned, owned } from "./data/ownership";
 import { addMatches, matches } from "./data/matches";
+import { nearestDecks, pairsOf, squareDecks, squareMeta } from "./data/community";
 import type { Deck, Draft, MatchRecord } from "./types";
 import { termEntries } from "./40-concepts";
 
@@ -337,6 +338,23 @@ function renderDraftPanel() {
   const stats = analysis.stats;
   const fxParts = [stats.maxHit ? `峰值伤害 ${stats.maxHit}` : "", stats.heals ? `治疗牌 ${stats.heals}` : "", stats.shields ? `护盾牌 ${stats.shields}` : ""].filter(Boolean);
   const anaStats = `平均 ${stats.avgDice.toFixed(2)} 骰 · 0 骰 ${stats.zeroCost} 张 · 战斗行动 ${stats.combatActions}/${stats.cardCount} · 支援 ${stats.support} · 武器 ${stats.weapons} · 圣遗物 ${stats.artifacts}${fxParts.length ? " · " + fxParts.join(" · ") : ""}`;
+  /* 社区参照：把「样本热度」从详情页的孤立百分比，接成当前牌组能执行的下一步。
+     只按角色与行动牌重合度排序，文案明确不是胜率；点击整行载入为可编辑副本。 */
+  const sims = nearestDecks(draft.chars, [...draft.cards.keys()], 3);
+  const simMeta = squareMeta();
+  const simHtml = sims.length ? `<div class="ana-sim">
+      <div class="ana-sim-head">社区参照 <small>角色 40% · 行动牌 60% 重合度${simMeta ? ` · ${simMeta.n} 套样本` : ""}</small></div>
+      ${sims.map(n => {
+        const pct = Math.round(n.score * 100);
+        return `<div class="ana-sim-row">
+          <button class="ana-sim-load" data-simload="${n.idx}" title="载入为新牌组副本：${esc(n.deck.t || "未命名")}">
+            <b>${esc(n.deck.t || "未命名牌组")}</b><small>${esc(n.deck.u || "匿名")}</small>
+          </button>
+          <span class="ana-sim-score" title="相近度 ${pct}%：角色 ${n.charHits} 名、行动牌 ${n.cardHits} 张重合">${pct}%</span>
+        </div>`;
+      }).join("")}
+      <div class="ana-hint">相近度不是胜率；点标题载入为副本，可继续在医生里对照调整。</div>
+    </div>` : "";
   /* 版本校验下拉：36 个版本倒序，缺省按最新 */
   const vers = historyVersions();
   const verSel = vers.length
@@ -380,6 +398,7 @@ function renderDraftPanel() {
       <div class="ana-stats">${esc(anaStats)}</div>
       ${issues || `<div class="ana-ok">按${anaVer ? esc(anaVer) : "最新版本"}未发现落空或超限的构筑问题。</div>`}
       ${missHtml}
+      ${simHtml}
     </div>`;
 }
 /* 重命名提交：Enter / 失焦均提交，Esc 取消 */
@@ -465,6 +484,16 @@ $("draftPanel").addEventListener("click", ev => {
   if (!b) return;
   ev.stopPropagation();
   beginEditNote(Number(b.dataset.dknote));
+});
+/* 社区参照 → 载入为副本：与资料库「载入」共用 importDeckAs 的校验与提示 */
+$("draftPanel").addEventListener("click", ev => {
+  const btn = (ev.target as HTMLElement).closest("[data-simload]") as HTMLElement | null;
+  if (!btn) return;
+  ev.stopPropagation();
+  const src = squareDecks()[Number(btn.dataset.simload)];
+  if (!src) { toast("这套样本对不上当前数据，无法载入", true); return; }
+  const deck = importDeckAs(src.t || "社区参照", src.c, pairsOf(src.a));
+  if (deck) { renderDraftPanel(); toast(`已载入社区参照「${deck.name}」为副本`); }
 });
 /* 点击牌组项切换活动牌组（点在按钮/输入框上不切换） */
 document.addEventListener("click", ev => {

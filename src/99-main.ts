@@ -11,19 +11,20 @@ import { loadMatches, pruneMatches } from "./data/matches";
 import { loadRecentCards, pruneRecentCards, refreshRecentStrip } from "./46-recent";
 import { termEntries } from "./40-concepts";
 import { skillOf, showSkill, renderSkillsView } from "./47-skills";
-import { beginRenameDeck, closeDraftPanel, deleteDeckById, draftClear, draftEncode, draftLoadCurrent, draftRemoveCard, draftRemoveChar, draftSetCount, duplicateDeck, loadDraft, newDeck, pruneDraft, renderDraft, renderDraftPanel, syncFromActive, toggleDraftPanel } from "./80-deck";
-import { overlayOpen, showDetail, showDetailAt, showHelp, showTermModal, syncOverlayToHash, lightboxOpen, lightboxStep, closeLightbox } from "./90-detail";
+import { beginRenameDeck, closeDraftPanel, deleteDeckById, draftClear, draftEncode, draftLoadCurrent, draftRemoveCard, draftRemoveChar, draftSetCount, duplicateDeck, loadDraft, newDeck, openDraftPanel, pruneDraft, renderDraft, renderDraftPanel, syncFromActive, toggleDraftPanel } from "./80-deck";
+import { overlayClose, overlayOpen, showDetail, showDetailAt, showHelp, showTermModal, syncOverlayToHash, lightboxOpen, lightboxStep, closeLightbox } from "./90-detail";
+import { closePalette, openPalette, paletteOpen, setPaletteActions } from "./56-palette";
 import { state } from "./data/state";
 import { recordOfId } from "./data/records";
-import { ICON_AUTO, ICON_DB, ICON_FONT, ICON_HELP, ICON_MOON, ICON_RANDOM, ICON_SUN, SAMPLE, STORAGE_KEYS } from "./core/resources";
+import { ICON_AUTO, ICON_DB, ICON_FONT, ICON_HELP, ICON_MOON, ICON_RANDOM, ICON_SEARCH, ICON_SUN, SAMPLE, STORAGE_KEYS } from "./core/resources";
 import { closeTopLayer } from "./core/layers";
-import { closeMenus } from "./95-export";
+import { closeMenus, exportActionOf } from "./95-export";
 import { showTextImport } from "./98-textimport";
 import { showCacheManager } from "./49-cache";
 import { setStatus, toast, copyText } from "./core/dom";
 import { dataReady } from "./20-data";
 
-import { applyKbHash, bindKbSwitch, renderKbView } from "./54-kb";
+import { applyKbHash, bindKbSwitch, openKb, renderKbView } from "./54-kb";
 import { refreshSuggest } from "./70-search";
 
 /* ---------- 事件绑定 ---------- */
@@ -114,6 +115,16 @@ $("btnRandom").innerHTML = ICON_RANDOM;
 $("btnCache").innerHTML = ICON_DB;
 $("btnHelp").innerHTML = ICON_HELP;
 $("btnFs").innerHTML = ICON_FONT;   /* 字号钮此前只有 title、没有图标，是一个空按钮 */
+$("btnPalette").innerHTML = ICON_SEARCH;
+$("btnPalette").addEventListener("click", () => openPalette());
+/* Ctrl/Cmd+K 是浏览器之外的通用检索快捷键；阻止默认（Firefox 的搜索栏）后再开关。
+   面板内部 Esc 与方向键由 core/layers / 56-palette 处理，这里只管入口。 */
+document.addEventListener("keydown", ev => {
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "k") {
+    ev.preventDefault();
+    if (paletteOpen()) closePalette(); else openPalette();
+  }
+});
 syncThemeUI();
 applyFs();
 $("btnHistory").addEventListener("click", () => { renderHistory(); toggleHistoryPanel(); });
@@ -544,6 +555,54 @@ function routeHashSafe(): void {
     if (p && typeof p.catch === "function") p.catch(e => setStatus("路由失败：" + (e as Error).message, "err"));
   } catch (e) { setStatus("路由失败：" + (e as Error).message, "err"); }
 }
+/* ---------- 指令面板动作表 ----------
+   面板本身不依赖具体页面模块（56-palette 只负责检索与键盘交互），
+   动作统一在这里注册：页面跳转走 switchView，资料库分区走 openKb，
+   工具直接复用既有入口。新增功能时在这里加一行即可被 Ctrl+K 发现。 */
+function setupPalette(): void {
+  const leaveOverlay = () => { if (overlayOpen()) overlayClose(); };
+  const go = (v: string) => { leaveOverlay(); switchView(v); };
+  const kb = (sec: string) => { leaveOverlay(); openKb(sec); };
+  const tool = (fn: () => void) => () => { leaveOverlay(); fn(); };
+  const runExport = (id: string) => () => {
+    leaveOverlay();
+    const act = exportActionOf(id);
+    if (!act) { toast("导出动作不存在：" + id, true); return; }
+    try { act.run(); } catch (e) { toast("导出失败：" + (e as Error).message, true); }
+  };
+  setPaletteActions([
+    { group: "页面", label: "卡库浏览", hint: "筛选 / 检索全部卡牌", keywords: "browse 查卡 卡库", run: () => go("browse") },
+    { group: "页面", label: "牌组 · 卡面", hint: "查看当前牌组的卡面", keywords: "deck grid 牌组", run: () => go("grid") },
+    { group: "页面", label: "牌组 · 列表", hint: "按费用 / 类型查看牌表", keywords: "deck list 牌表", run: () => go("list") },
+    { group: "页面", label: "技能图鉴", hint: "全部角色技能与装备特技", keywords: "skill 技能", run: () => go("skills") },
+    { group: "页面", label: "资料库", hint: "版本 / 规则 / 社区 / 收藏 / 对局", keywords: "kb 资料 手册", run: () => go("kb") },
+    { group: "资料库", label: "版本动态", hint: "36 个版本的逐条调整", keywords: "version patch 更新", run: () => kb("ver") },
+    { group: "资料库", label: "规则手册", hint: "11 章规则原文", keywords: "rule 规则", run: () => kb("rules") },
+    { group: "资料库", label: "社区牌组", hint: "官方卡牌广场样本与 KQM", keywords: "square 广场 样本", run: () => kb("decks") },
+    { group: "资料库", label: "环境情报", hint: "热斗档期 / 公告 / 赛事", keywords: "news 热斗 情报", run: () => kb("meta") },
+    { group: "资料库", label: "收藏进度", hint: "拥有 / 卡背 / 牌盒 / 等级奖励", keywords: "owned 收藏 拥有", run: () => kb("coll") },
+    { group: "资料库", label: "魔物牌", hint: "136 张 PvE 对手", keywords: "enemy pve 魔物", run: () => kb("enemy") },
+    { group: "资料库", label: "对局记录", hint: "个人战绩与先后手统计", keywords: "match 战绩 对局", run: () => kb("match") },
+    { group: "资料库", label: "beta 前瞻", hint: "未上线的新增与改动", keywords: "beta 前瞻 测试", run: () => kb("beta") },
+    { group: "工具", label: "随机打开一张卡", hint: "从可构筑卡池里抽一张", keywords: "random 随便看看", run: tool(() => $("btnRandom").click()) },
+    { group: "工具", label: "牌组管理", hint: "多牌组 / 导入 / 备忘 / 医生", keywords: "deck 牌组 医生", run: () => { leaveOverlay(); openDraftPanel(); } },
+    { group: "工具", label: "导入文本牌表", hint: "从导出的文本重建牌组", keywords: "import text 导入", run: tool(() => showTextImport()) },
+    { group: "工具", label: "卡面缓存管理", hint: "离线缓存占用与清理", keywords: "cache 离线 缓存", run: tool(() => showCacheManager()) },
+    { group: "工具", label: "只看收藏", hint: "切到卡库并只显示收藏", keywords: "fav 收藏", run: () => { leaveOverlay(); setShowFavsOnly(true); switchView("browse"); } },
+    { group: "工具", label: "只看已拥有", hint: "切到卡库并只显示已拥有", keywords: "owned 拥有", run: () => { leaveOverlay(); setShowOwnedOnly(true); switchView("browse"); } },
+    { group: "工具", label: "切换主题", hint: "跟随系统 / 浅色 / 深色", keywords: "theme 主题 浅色 深色", run: () => $("btnTheme").click() },
+    { group: "工具", label: "切换字号", hint: "标准 / 大 / 特大", keywords: "font 字号", run: () => $("btnFs").click() },
+    { group: "工具", label: "对局回放页", hint: "导入 gi-tcg gameLog.json", keywords: "replay 回放", run: () => { if (location.protocol === "file:") { toast("单文件版不含回放页；请使用在线版或 site 目录", true); return; } window.open("replay.html", "_blank", "noopener"); } },
+    { group: "工具", label: "快捷键与说明", hint: "完整操作手册", keywords: "help 帮助 快捷键", run: tool(() => showHelp()) },
+    { group: "导出", label: "文本牌表 · 复制", hint: "带费用 / 数量的纯文本", keywords: "export text 导出 复制", run: runExport("text") },
+    { group: "导出", label: "Markdown 牌表 · 复制", hint: "适合贴到论坛 / 文档", keywords: "export markdown md 导出", run: runExport("md") },
+    { group: "导出", label: "结构化 JSON · 下载", hint: "完整牌组与拥有信息", keywords: "export json 导出 下载", run: runExport("json-dl") },
+    { group: "导出", label: "CSV · 下载", hint: "Excel 可直接打开", keywords: "export csv excel 导出", run: runExport("csv") },
+    { group: "导出", label: "牌组分享图 · PNG", hint: "含卡面 / 费用分布 / 二维码", keywords: "export png share 导出 分享图", run: runExport("png") },
+    { group: "导出", label: "分享码二维码", hint: "扫码打开本页并解析当前牌组", keywords: "export qr code 导出 二维码", run: runExport("qr") },
+  ]);
+}
+
 /* 启动入口：由 main.ts 在所有模块体求值完毕后调用。
    不能放在模块顶层执行——20-data ⇄ 99-main 的循环导入下，打包次序不受控，
    本模块可能先于 20-data 求值，routeHash → ensureData → loadData
@@ -555,6 +614,19 @@ export function boot(): void {
   loadMatches();
   loadRecentCards();
   renderDraft();
+  /* 刷新后恢复牌组视图：state.current 是内存态，不持久化；若当前牌组已完整，
+     静默重建卡面 / 列表（不写地址栏、不写历史、不改状态栏），避免「牌组栏显示
+     3/3 + 30/30，卡面页却写尚未解析」。不完整草稿仍由管理面板编辑。
+     必须等数据就绪再编码：draftEncode 依赖 shareOfId / 同名上限，启动早期记录索引为空。 */
+  const bootHash = location.hash.replace(/^#/, "").trim();
+  const bootIsViewHash = !bootHash || ["b=", "kb=", "card=", "t=", "s=", "q="].some(p => bootHash.startsWith(p));
+  if (bootIsViewHash) void ensureData().then(() => {
+    try {
+      const savedCode = draftEncode();
+      if (savedCode) void decodeAndRender(savedCode, { noHash: true, noHistory: true, silent: true });
+    } catch (e) { /* 草稿不完整：保持空态，不打扰启动 */ }
+  }).catch(() => { /* 数据加载失败由路由 / 加载器统一报错，这里不重复冒泡 */ });
+  setupPalette();
   try {
     routeHash();
     window.__giBooted = true;

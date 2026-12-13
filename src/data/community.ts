@@ -87,6 +87,33 @@ export function decksUsing(ids: number[], all = false): SquareDeck[] {
     return all ? hit === want.length : hit > 0;
   });
 }
+/** 社区里与当前牌组最接近的样本：角色命中占 40%，行动牌重合占 60%。
+ *  只用于「找个参照牌组对照」，不是胜率或强度排序；返回的是快照数组下标，
+ *  载入时与资料库列表共用 squareDecks()[idx]。 */
+export interface DeckNeighbor {
+  idx: number;
+  deck: SquareDeck;
+  score: number;
+  charHits: number;
+  cardHits: number;
+}
+export function nearestDecks(chars: number[], cards: number[], n = 3): DeckNeighbor[] {
+  const chSet = new Set(chars.map(Number).filter(Number.isFinite));
+  const caSet = new Set(cards.map(Number).filter(Number.isFinite));
+  if (!chSet.size && !caSet.size) return [];
+  const cardBase = Math.max(10, caSet.size);   /* 牌组没填满时也别让 3 张重合就接近满分 */
+  const out: DeckNeighbor[] = [];
+  squareDecks().forEach((d, idx) => {
+    let charHits = 0;
+    for (const id of d.c) if (chSet.has(id)) charHits++;
+    let cardHits = 0;
+    for (let i = 0; i + 1 < d.a.length; i += 2) if (caSet.has(d.a[i])) cardHits++;
+    const score = 0.4 * (chSet.size ? charHits / 3 : 0) + 0.6 * (cardHits / cardBase);
+    if (charHits || cardHits) out.push({ idx, deck: d, score, charHits, cardHits });
+  });
+  return out.sort((a, b) => b.score - a.score || (b.deck.l || 0) - (a.deck.l || 0)).slice(0, n);
+}
+
 /** 由角色 / 行动牌 id 重建分享码（与官方码同一编码；任何一张不可构筑则返回 null）。 */
 export function deckCodeOf(c: number[], a: number[]): string | null {
   const ids = [...c, ...pairsOf(a).flatMap(([id, n]) => Array(n).fill(id))];

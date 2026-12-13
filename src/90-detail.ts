@@ -191,6 +191,9 @@ function renderOverlay(resetScroll = false) {
   const top = topView();
   if (!top) { setOverlayOpen(false); renderedView = null; return; }
   if (reset) { top.scrollTop = 0; top.cmpLeft = 0; }
+  /* 卡牌详情走更宽的版式；概念 / 对比 / 导入等弹层仍沿用原宽度。
+     类必须随每种弹层重渲染切换，否则从详情跳到概念页会带着 1000px 宽度。 */
+  if (detail && detail.classList) detail.classList.toggle("card-detail", top.kind === "detail");
   /* kind → 渲染函数注册表：新弹层种类在这里挂一行（渲染函数保持模块内聚） */
   (OVERLAY_RENDER[top.kind] || renderDetailView)(top);
   setOverlayOpen(true);
@@ -522,7 +525,16 @@ function renderDetailView(v) {
   const artAttrs = rawRec && rawRec.art.hasFace ? ` data-lb="${id}"`
     : artSrc ? ` data-lb="${id}" data-lburl="${esc(artSrc)}"` : "";
   const artTitle = artAttrs ? ` title="点击查看大图"` : "";
-  const nav = navBar(`${pagerHtml(v)}${versionPickerHtml()}${joinBtn}${cmpBtn}${cmpOpenBtn}<button class="lbtn${isFav(v.id) ? " on" : ""}" data-fav="${v.id}" aria-pressed="${isFav(v.id)}" title="${isFav(v.id) ? "取消收藏" : "收藏"}">${ICON_STAR} ${isFav(v.id) ? "已收藏" : "收藏"}</button>${ownBtn}<button class="lbtn" title="单卡分享图 · 下载（PNG）" data-act="cardPng">${ICON_IMG}</button><button class="lbtn" title="复制该卡链接" data-act="copyLink">${ICON_LINK}</button>`);
+  /* 顶栏只留「翻页 / 版本 / 关闭」：把行动按钮收进标题下方独立一行，
+     窄屏时不再让九个控件在标题右侧互相挤占。 */
+  const nav = navBar(`${pagerHtml(v)}${versionPickerHtml()}`);
+  const fav = isFav(v.id);
+  const favBtn = `<button class="lbtn${fav ? " on" : ""}" data-fav="${v.id}" aria-pressed="${fav}" title="${fav ? "取消收藏" : "收藏"}">${ICON_STAR} ${fav ? "已收藏" : "收藏"}</button>`;
+  const utils = `<span class="dact-utils"><button class="lbtn" title="单卡分享图 · 下载（PNG）" data-act="cardPng">${ICON_IMG}</button><button class="lbtn" title="复制该卡链接" data-act="copyLink">${ICON_LINK}</button></span>`;
+  const acts = `<div class="dacts">${joinBtn}${cmpBtn}${cmpOpenBtn}${favBtn}${ownBtn}${utils}</div>`;
+  /* 事实区（获取 / 目标 / 状态 / 热度）合并成一块，避免五六条同权重的行
+     把正文切碎；不可构筑条目没有热度，自动少一行。 */
+  const factsBlock = (inner: string) => inner ? `<div class="dfacts">${inner}</div>` : "";
   const enemyNote = enemy
     ? `<div class="dnote enemy">PvE 魔物牌：酒馆挑战 / 邀约对局里的对手，不可加入牌组；技能与数值供备战参考。
        ${rawRec?.rel.links?.length ? `相关魔物：${rawRec.rel.links.map(l => `<button class="blchip" data-goto="${l}">${esc(nameOfId(l))}</button>`).join("")}` : ""}</div>` : "";
@@ -534,9 +546,10 @@ function renderDetailView(v) {
     html = `${nav}<div class="dimg"${artAttrs}${artTitle}>${cardArtHtml(id, { kind: "detail", alt: c.name })}</div>
       <div class="dinfo"><h2>${esc(c.name)}</h2>${c.storyTitle ? `<div class="dsub">${esc(c.storyTitle)}</div>` : ""}
       <div class="meta">${el ? `<span class="tagpill">${eleIcon(el)}${esc(ELE_ZH[el] || el)}</span>` : ""}${subs}${tags.map(t => `<span class="tagpill">${esc(t)}</span>`).join("")}<span class="tagpill">生命 ${c.stats.hp}</span><span class="tagpill">充能上限 ${enPips(c.stats.maxEnergy || 0)}</span><span class="tagpill">${esc(c.version || "")}</span>${state.asOfVersion ? `<span class="tagpill asof">按 ${esc(state.asOfVersion)}</span>` : ""}</div>
-      ${enemyNote}${obtainHtml(c)}${variantsHtml(rawRec)}${popHtml(v.id)}${asOfNote}
+      ${acts}
+      ${enemyNote}${factsBlock(obtainHtml(c) + popHtml(v.id))}${variantsHtml(rawRec)}${asOfNote}
       ${c.desc.story ? `<div class="dtext dstory">${esc(c.desc.story)}</div>` : ""}
-      ${skillsHtml(id)}
+      ${(() => { const s = skillsHtml(id); return s ? `<div class="sk-sec">角色技能 <small>${c.stats.maxEnergy ? "充能上限 " + c.stats.maxEnergy : ""}</small></div>` + s : ""; })()}
       ${equipSkillsHtml(id)}
       ${historyHtml(c)}
       ${charTalentChips(id)}${backlinkHtml(c.name, id)}${similarHtml(v.id)}</div>`;
@@ -564,7 +577,8 @@ function renderDetailView(v) {
     html = `${nav}<div class="dimg"${artAttrs}${artTitle}>${cardArtHtml(id, { kind: "detail", alt: e.name })}</div>
       <div class="dinfo"><h2>${esc(e.name)}</h2>${e.storyTitle ? `<div class="dsub">${esc(e.storyTitle)}</div>` : ""}
       <div class="meta"><span class="tagpill">${esc(e.typeZh)}</span>${eEl ? `<span class="tagpill">${eleIcon(eEl)}${esc(ELE_ZH[eEl] || eEl)}</span>` : ""}${costHtml(e.stats.cost)}${tags.map(t => `<span class="tagpill">${esc(t)}</span>`).join("")}${e.rel.relatedCharacterId ? `<span class="tagpill">关联：${esc(nameOfId(e.rel.relatedCharacterId))}</span>` : ""}<span class="tagpill">${esc(e.version || "")}</span>${state.asOfVersion ? `<span class="tagpill asof">按 ${esc(state.asOfVersion)}</span>` : ""}</div>
-      ${obtainHtml(e)}${targetsHtml(e)}${buffHtml(e)}${variantsHtml(rawRec)}${popHtml(v.id)}${asOfNote}
+      ${acts}
+      ${factsBlock(obtainHtml(e) + targetsHtml(e) + buffHtml(e) + popHtml(v.id))}${variantsHtml(rawRec)}${asOfNote}
       ${e.desc.story ? `<div class="dtext dstory">${esc(e.desc.story)}</div>` : ""}
       ${e.domain === "field" ? `<div class="dnote">对局实体：由技能或卡牌效果在对局中生成，不可加入牌组。</div>` : ""}
       ${e.remainAfterDie ? `<div class="dnote">角色倒下后仍保留。</div>` : ""}
@@ -741,6 +755,8 @@ function showHelp() {
     : "";
   const sourceLine = dsSources().map(s => `${s.name}${s.license ? "（" + s.license + "）" : ""}`).join(" · ");
   const kb = (sec: string, label: string) => `<button class="blchip" data-kb="${sec}">${label} ↗</button>`;
+  const helpBox = $("detail");
+  if (helpBox.classList) helpBox.classList.remove("card-detail");
   $("detail").innerHTML = `<div class="navbtns"><button title="关闭 (Esc)" data-act="close">${ICON_X}</button></div>
     <div class="dinfo help"><h2>快捷键与说明</h2>
     <div class="dtext">
@@ -751,6 +767,7 @@ function showHelp() {
 Esc　逐层回退：灯箱 → 概念下钻（每次退一层）→ 关闭弹层 → 牌组管理面板 → 历史面板 → 下拉菜单
 ← / →　详情页翻页（同级列表内相邻项）；灯箱打开时切上一张 / 下一张
 ↑ ↓ ← →　卡库网格内移动焦点（焦点在网格上时生效），Enter 打开详情
+Ctrl/⌘+K　全局搜索与指令（找卡 / 概念 / 打开任一功能）
 Ctrl+P　打印当前列表视图
 
 <b>五个页签各管一件事</b>

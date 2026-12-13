@@ -25,6 +25,7 @@ import "./85-views";
 import "./88-compare";
 import "./90-detail";
 import "./54-kb";
+import "./56-palette";
 import "./93-contextmenu";
 import "./95-export";
 import "./96-share";
