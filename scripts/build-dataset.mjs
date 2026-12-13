@@ -186,7 +186,6 @@ function targetsOf(list) {
 function buffOf(e) {
   const b = {
     type: e.buffType || null,
-    persist: e.persistEffectType || null,
     hint: e.hintType || null,
     tokenName: e.shownTokenName || null,
     icon: e.buffIcon || null,
@@ -915,7 +914,7 @@ for (const r of records) {
       const category = st.statustypetext || st.cardtypetext || null;
       const counting = st.countingtype || st.tokentype || null;
       if (category || counting) {
-        r.buff = { ...(r.buff || { type: null, persist: null, hint: null, tokenName: null, icon: null }), category, counting };
+        r.buff = { ...(r.buff || { type: null, hint: null, tokenName: null, icon: null }), category, counting };
       }
     }
   }

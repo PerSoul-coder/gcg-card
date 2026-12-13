@@ -11,7 +11,7 @@ import { activeDeck, copyLimit, draft, draftAdd, isCore, toggleCore } from "./80
 import { dataReady } from "./20-data";
 import { openTermName, showDetail, showDetailAt } from "./90-detail";
 import { state } from "./data/state";
-import { STORAGE_KEYS, imgFull, ELE_ZH, ELE_COLOR, ENERGY_ICON, eleIcon, enPips, ICON_PLUS, ICON_STAR } from "./core/resources";
+import { STORAGE_KEYS, ELE_ZH, ELE_COLOR, ENERGY_ICON, eleIcon, enPips, ICON_PLUS, ICON_STAR } from "./core/resources";
 import { favs, isFav, toggleFav } from "./45-pool";
 import { rcStripHtml } from "./46-recent";
 import { esc } from "./core/dom";
@@ -143,7 +143,7 @@ function renderGrid() {
   $("view-grid").innerHTML = `<div class="sec-title">角色牌</div>
     <div class="char-row">${state.current!.chars.map(c => `
       <div class="char-card"><div class="imgbox" data-id="${c.id}">
-        <img class="card-img" src="${imgFull(c.id)}" decoding="async" width="420" height="720" alt="${esc(c.name)}">
+        ${cardArtHtml(c.id, { kind: "grid", alt: c.name, cls: "card-img" })}
         <span class="el-badge" style="background:${ELE_COLOR[c.element] || "var(--faint)"}"><span class="badge-ico">${c.element ? eleIcon(c.element) : ""}</span>${ELE_ZH[c.element] || c.element}</span>
         <span class="en-badge">${enPips(c.energy || 0)}</span>
       </div>

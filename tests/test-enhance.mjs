@@ -185,6 +185,13 @@ return (async () => {
   assert(dHtml.includes("官方牌面变体") && dHtml.includes("影幻"), "详情：官方牌面变体折叠区");
   assert(dHtml.includes("样本热度") && dHtml.includes("不是胜率"), "详情：样本热度带口径说明");
   assert(dHtml.includes("相似卡牌"), "详情：相似卡牌推荐");
+  /* 无牌面状态牌：状态元数据不显示内部枚举（GCG_TOKEN_COUNTER / GCG_PERSIST_*） */
+  showDetail(113102);
+  const bHtml = String(document.getElementById("detail").innerHTML || "");
+  assert(bHtml.includes("计数类型：计数") && !bHtml.includes("GCG_TOKEN") && !bHtml.includes("GCG_PERSIST"),
+    "详情：状态元数据只显示可读中文（不泄露内部枚举）");
+  state.overlayStack = [];
+  showDetail(1101);
   assert(dHtml.includes('data-act="own"'), "详情：拥有标记按钮");
   state.overlayStack = [];
   /* 魔物详情：本页注明 PvE 用途且不给「加入牌组」 */

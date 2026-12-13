@@ -521,7 +521,17 @@ return (async () => {
   loadRecentCards(); pruneRecentCards();
   assert(recentCards().length === 1 && recentCards()[0] === 1101, "最近查看：prune 清掉失效 id");
   const strip = rcStripHtml();
-  assert(strip.includes("rc-strip") && strip.includes('data-goto="1101"'), "最近查看：横带 HTML 含缩略入口");
+  assert(strip.includes("rc-strip") && strip.includes('data-goto="1101"') && strip.includes("/image/1101"), "最近查看：有牌面的卡走统一卡Art线");
+  /* 无牌面的状态牌（隐具余数 id 113102）：不能再拼 imgThumb（对局图标 / 404），
+     必须交给 cardArtHtml 生成卡壳 + 状态图标 */
+  resetRecent(); pushRecentCard(113102);
+  const noFaceStrip = rcStripHtml();
+  assert(noFaceStrip.includes("noart") && noFaceStrip.includes("UI_Gcg_Buff_Common_Buff") && !noFaceStrip.includes("thumbnail=true"),
+    "最近查看：无牌面状态牌走卡壳 + 状态图标（不再直接取缩略图）");
+  /* 魔物牌：官方头像也由同一条管线接管 */
+  const enemyRec = chars().find(c => c.flags.enemy && c.art.official);
+  resetRecent(); pushRecentCard(keyIdOf(enemyRec.key));
+  assert(rcStripHtml().includes('data-kind="enemy"') && rcStripHtml().includes("hoyowiki"), "最近查看：魔物牌用官方头像卡壳");
   resetRecent();
 
   /* ===== 19. 描述命中片段（descSnippet：切片 / 高亮 / 大小写不敏感） ===== */

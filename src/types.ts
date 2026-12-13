@@ -29,10 +29,10 @@ export interface TargetHint {
   hint: string;
 }
 
-/** 对局状态/增益的元数据：正负类型、附着提示、持续效果、计数 token 与图标。 */
+/** 对局状态/增益的元数据：正负类型、附着提示、计数 token 与图标。
+ *  persistEffectType（piovium 内部效果码）没有官方中文名、运行时无读取点，不入包。 */
 export interface BuffMeta {
   type: string | null;
-  persist: string | null;
   hint: string | null;
   tokenName: string | null;
   icon: string | null;
@@ -210,7 +210,7 @@ export interface GcgRecord {
   /* ---------- v2 增强字段（全部可选，旧数据/旧缓存可继续读） ---------- */
   /** 可选目标提示（技能/卡牌的 targetList）。 */
   targets?: TargetHint[];
-  /** 状态/增益元数据（piovium buffType/hintType/persistEffectType…）。 */
+  /** 状态/增益元数据（piovium buffType/hintType/shownTokenName…）。 */
   buff?: BuffMeta;
   /** 基础伤害（构建期从技能 keyMap 归一）。 */
   damage?: DamageInfo;

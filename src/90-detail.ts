@@ -368,6 +368,14 @@ const BUFF_KIND_ZH = (v: string): string => {
   const el = s.replace("GCG_STATE_BUFF_", "");
   return ELE_ZH[el] || s.replace(/^GCG_(STATE_)?BUFF_/, "");
 };
+/* 计数 token 的原始枚举（GCG_TOKEN_*）不能直接上屏；只映射语义明确的常用项，
+   其余（内部实验码）直接省略——显示「COUNTER_2」不如不显示。 */
+const TOKEN_ZH: Record<string, string> = {
+  GCG_TOKEN_LIFE: "生命", GCG_TOKEN_COUNTER: "计数", GCG_TOKEN_COUNTER_2: "计数", GCG_TOKEN_COUNTER_4: "计数",
+  GCG_TOKEN_ROUND_COUNT: "回合数", GCG_TOKEN_NYX_VALUE: "夜魂值", GCG_TOKEN_SHIELD: "护盾",
+  GCG_TOKEN_ABC_ATK: "攻击力", GCG_TOKEN_ABC_ATK_BASE: "基础攻击力", GCG_TOKEN_ABC_ATK_DOWN: "攻击力下降",
+  GCG_TOKEN_ICON_HOURGLASS: "回合数",
+};
 const HINT_ZH = (v: string): string => {
   const s = String(v || "");
   const el = s.replace("GCG_HINT_", "");
@@ -390,9 +398,10 @@ const buffHtml = (r: GcgRecord): string => {
   if (b.category) parts.push(b.category);
   if (b.type) parts.push(BUFF_KIND_ZH(b.type));
   if (b.hint) parts.push("反应提示：" + HINT_ZH(b.hint));
-  if (b.persist) parts.push("持续效果：" + String(b.persist).replace(/^GCG_PERSIST_EFFECT_/, "").replace(/_/g, " "));
   if (b.tokenName) parts.push("计数：" + b.tokenName);
-  if (b.counting) parts.push("计数类型：" + b.counting);
+  if (b.counting && TOKEN_ZH[b.counting]) parts.push("计数类型：" + TOKEN_ZH[b.counting]);
+  /* persist 是 piovium 的内部效果码（EXPECTO_PATRONUM / PROTEGO…），没有官方中文名，
+     不直接上屏；需要时由数据源补映射，而不是把实现细节暴露给用户。 */
   if (!parts.length && !b.icon) return "";
   const ico = b.icon ? `<img class="buff-ico" src="${rawIcon(b.icon)}" alt="" loading="lazy" decoding="async">` : "";
   return `<div class="drel dbuff">${ico}<b>状态</b><span class="rtxt">${esc(parts.join(" · ") || "—")}</span></div>`;
@@ -505,8 +514,14 @@ function renderDetailView(v) {
     ? `<button class="lbtn own${has ? " on" : ""}" data-act="own" aria-pressed="${has}" title="${has ? "取消「已拥有」标记" : "标记为游戏里已拥有——牌组医生据此列出缺卡清单与获取方式"}">${has ? "✓ 已拥有" : "拥有"}</button>` : "";
   /* PvE 魔物牌：角色形状，但没有牌面图——用官方头像；不可加入牌组 */
   const enemy = !!rawRec?.flags.enemy;
-  const faceless = rawRec && !rawRec.art.hasFace && !!rawRec.art.official;
-  const artAttrs = faceless ? ` data-lb="${id}" data-lburl="${esc(rawRec.art.official as string)}"` : ` data-lb="${id}"`;
+  /* 灯箱只展示「真牌面」或明确的外部图；无牌面的状态/召唤物用状态图标（原尺寸），
+     没有图标就不给点——否则点开的是被拉成 420:720 的对局小图标。 */
+  const artSrc = rawRec && !rawRec.art.hasFace
+    ? (rawRec.art.official || (rawRec.art.buffIcon ? rawIcon(rawRec.art.buffIcon) : ""))
+    : "";
+  const artAttrs = rawRec && rawRec.art.hasFace ? ` data-lb="${id}"`
+    : artSrc ? ` data-lb="${id}" data-lburl="${esc(artSrc)}"` : "";
+  const artTitle = artAttrs ? ` title="点击查看大图"` : "";
   const nav = navBar(`${pagerHtml(v)}${versionPickerHtml()}${joinBtn}${cmpBtn}${cmpOpenBtn}<button class="lbtn${isFav(v.id) ? " on" : ""}" data-fav="${v.id}" aria-pressed="${isFav(v.id)}" title="${isFav(v.id) ? "取消收藏" : "收藏"}">${ICON_STAR} ${isFav(v.id) ? "已收藏" : "收藏"}</button>${ownBtn}<button class="lbtn" title="单卡分享图 · 下载（PNG）" data-act="cardPng">${ICON_IMG}</button><button class="lbtn" title="复制该卡链接" data-act="copyLink">${ICON_LINK}</button>`);
   const enemyNote = enemy
     ? `<div class="dnote enemy">PvE 魔物牌：酒馆挑战 / 邀约对局里的对手，不可加入牌组；技能与数值供备战参考。
@@ -516,7 +531,7 @@ function renderDetailView(v) {
     const el = c.stats.element;
     const tags = c.stats.tagsRaw.filter(t => !t.startsWith("GCG_TAG_ELEMENT")).map(tagZh).filter(Boolean);
     const subs = (c.subElements || []).map(s => `<span class="tagpill">${eleIcon(s)}${esc(ELE_ZH[s] || s)}</span>`).join("");
-    html = `${nav}<div class="dimg"${artAttrs} title="点击查看大图">${cardArtHtml(id, { kind: "detail", alt: c.name })}</div>
+    html = `${nav}<div class="dimg"${artAttrs}${artTitle}>${cardArtHtml(id, { kind: "detail", alt: c.name })}</div>
       <div class="dinfo"><h2>${esc(c.name)}</h2>${c.storyTitle ? `<div class="dsub">${esc(c.storyTitle)}</div>` : ""}
       <div class="meta">${el ? `<span class="tagpill">${eleIcon(el)}${esc(ELE_ZH[el] || el)}</span>` : ""}${subs}${tags.map(t => `<span class="tagpill">${esc(t)}</span>`).join("")}<span class="tagpill">生命 ${c.stats.hp}</span><span class="tagpill">充能上限 ${enPips(c.stats.maxEnergy || 0)}</span><span class="tagpill">${esc(c.version || "")}</span>${state.asOfVersion ? `<span class="tagpill asof">按 ${esc(state.asOfVersion)}</span>` : ""}</div>
       ${enemyNote}${obtainHtml(c)}${variantsHtml(rawRec)}${popHtml(v.id)}${asOfNote}
@@ -546,7 +561,7 @@ function renderDetailView(v) {
     </div>` : "";
     const relChip = e.rel.relatedCharacterId != null
       ? `<div class="drel"><b>关联角色</b><span class="blchips"><button class="blchip" data-goto="${e.rel.relatedCharacterId}">${eEl ? eleIcon(eEl) : ""}${esc(nameOfId(e.rel.relatedCharacterId))}</button></span></div>` : "";
-    html = `${nav}<div class="dimg"${artAttrs} title="点击查看大图">${cardArtHtml(id, { kind: "detail", alt: e.name })}</div>
+    html = `${nav}<div class="dimg"${artAttrs}${artTitle}>${cardArtHtml(id, { kind: "detail", alt: e.name })}</div>
       <div class="dinfo"><h2>${esc(e.name)}</h2>${e.storyTitle ? `<div class="dsub">${esc(e.storyTitle)}</div>` : ""}
       <div class="meta"><span class="tagpill">${esc(e.typeZh)}</span>${eEl ? `<span class="tagpill">${eleIcon(eEl)}${esc(ELE_ZH[eEl] || eEl)}</span>` : ""}${costHtml(e.stats.cost)}${tags.map(t => `<span class="tagpill">${esc(t)}</span>`).join("")}${e.rel.relatedCharacterId ? `<span class="tagpill">关联：${esc(nameOfId(e.rel.relatedCharacterId))}</span>` : ""}<span class="tagpill">${esc(e.version || "")}</span>${state.asOfVersion ? `<span class="tagpill asof">按 ${esc(state.asOfVersion)}</span>` : ""}</div>
       ${obtainHtml(e)}${targetsHtml(e)}${buffHtml(e)}${variantsHtml(rawRec)}${popHtml(v.id)}${asOfNote}

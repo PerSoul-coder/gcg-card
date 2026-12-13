@@ -754,7 +754,7 @@ TermEntry desc/story 下沉后，同构哑弹与散落约定的清除：
 
 | 处理 | 字段 / 集合 | 理由 |
 | --- | --- | --- |
-| 删除 | `desc.raw`、`keyMap`、`baseDamage`、`iconHash`、`buff.token`、`flags.entity`、`flags.sameIdentity`、`aliases.norm/cosmetic` | 运行时不读；`raw` 只是渲染中间物，`baseDamage` 与 `damage` 重复 |
+| 删除 | `desc.raw`、`keyMap`、`baseDamage`、`iconHash`、`buff.token`、`buff.persist`、`flags.entity`、`flags.sameIdentity`、`aliases.norm/cosmetic` | 运行时不读；`raw` 只是渲染中间物，`baseDamage` 与 `damage` 重复；`persistEffectType` 是 piovium 内部效果码、没有中文名 |
 | 删除 | `dataset.keywords`（146 条） | 与术语表完全重复（实测 146/146 已存在） |
 | 删除 | changelog 的 `fields.rawDescription` 差分、`removed` 全文、技能 added/removed 全对象 | 运行时只读 description 差分与 key 列表（496 KB → 261 KB） |
 | 删除 | 卡面码 / 时长 / 点赞以外的 UGC 正文字段 | 只存结构化字段与外链；正文与图片不入库 |
@@ -819,4 +819,6 @@ TermEntry desc/story 下沉后，同构哑弹与散落约定的清除：
 - **构筑校验补重复角色**：同一角色带两次会被拒绝（草稿添加不会造成，但社区导入 / 备份恢复可能带来）。
 - **老内核兼容**：移除 `String.matchAll`（ES2020）与 `Object.fromEntries`（Chrome 73），医生 / 类型表 / 费用对比改为手写循环。
 - **`openKb` 单点收起弹层**：不只依赖 data-kb 的点击监听，任何调用方进资料库都会先关弹层。
+- **最近查看条改走统一卡Art线**：它曾直接拼 `<img src=imgThumb(id)>`，无牌面的状态牌（如「隐具余数」）拿到的是对局图标 / 404，显示成破图。现在与卡库 / 详情 / 概念预览一样调用 `cardArtHtml`：真牌面 → 大图，魔物 → 官方头像卡壳，状态 / 召唤物 → 状态图标卡壳；牌组卡面的角色牌也改为同一入口。
+- **状态元数据去内部码**：`GCG_TOKEN_*` 只映射语义明确的中文（生命 / 计数 / 回合数 / 夜魂值 / 护盾…），未知项直接省略；`GCG_PERSIST_*` 内部效果码不再上屏也不入包。
 - **首装 PWA**：`controllerchange` 首次 claim 也会触发，用 `hadController` 排除，第一次打开不弹「发现新版本」。
