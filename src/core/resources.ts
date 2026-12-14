@@ -25,6 +25,7 @@ export const STORAGE_KEYS = {
   beta: "gi-viewer-beta",
   owned: "gi-viewer-owned",
   matches: "gi-viewer-matches",
+  savedViews: "gi-viewer-saved-views",
 } as const;
 
 export const imgFull = (id: number): string => `${API}/image/${id}`;

@@ -1,7 +1,7 @@
 /* 90-detail.ts —— 详情弹层与浮层栈：卡牌 / 概念 / 技能页与层级导航。 */
 import { KIND_ZH, backlinks } from "./50-backlinks";
 import { $, nextFrame } from "./core/dom";
-import { copyLimit, draft, draftAdd, draftRemoveCard, draftRemoveChar } from "./80-deck";
+import { copyLimit, draft, draftAdd, draftAddPreview, draftRemoveCard, draftRemoveChar } from "./80-deck";
 import { browseVisibleIds } from "./85-views";
 import { renderSkillView, showSkill, skillOf } from "./47-skills";
 import { compareState, renderCompareView, renderDeckDiffView } from "./88-compare";
@@ -16,7 +16,7 @@ import { state } from "./data/state";
 import type { CostEntry, GcgRecord, OverlayEntry } from "./types";
 import { recordOfId, nameOfId, isCharId, isShadowId, cardRecords, keyIdOf } from "./data/records";
 import { isOwned, toggleOwned } from "./data/ownership";
-import { popularityOf, squareMeta } from "./data/community";
+import { popularityOf, squareDecks, squareMeta } from "./data/community";
 import { similarCards } from "./88-compare";
 import { ELE_ZH, ELE_COLOR, tagZh, eleIcon, enPips, imgFull, rawIcon, ICON_X, ICON_SWAP, ICON_STAR, ICON_LINK, ICON_IMG } from "./core/resources";
 import { CHANGE_KIND_ZH, FIELD_ZH, balanceChangesOf, historyVersions, isKnownVersion, recordAt, versionCmp } from "./data/history";
@@ -477,6 +477,24 @@ function popHtml(id: number): string {
     <button class="blchip" data-kb="decks" data-kbcard="${id}" title="到资料库看用了它的牌组">看牌组 ↗</button>
     <small class="dnote">官方卡牌广场快照 ${esc(m.at)} · ${m.n} 套；只反映出现频率，不是胜率。</small></div>`;
 }
+/* 样本同队搭档：社区里与这张角色一起出现的其他角色（只统计出现次数，不构成胜率）。
+   只在角色详情显示；魔物 / 状态 / 历史变体没有社区样本入口。 */
+function partnersHtml(id: number): string {
+  const rec = recordOfId(id);
+  if (!rec || !isCharId(id) || rec.flags.enemy || rec.share == null) return "";
+  const counts = new Map<number, number>();
+  let decks = 0;
+  for (const d of squareDecks()) {
+    if (!d.c.includes(id)) continue;
+    decks++;
+    for (const cid of d.c) if (cid !== id) counts.set(cid, (counts.get(cid) || 0) + 1);
+  }
+  if (!decks) return "";
+  const top = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 4);
+  return `<div class="drel dpartners"><b>样本同队</b><span class="blchips">${top.map(([cid, n]) =>
+    `<button class="blchip" data-goto="${cid}" title="${n} / ${decks} 套带这张角色">${esc(nameOfId(cid))} <small>${n}</small></button>`).join("")}</span>
+    <small class="dnote-inline">${decks} 套带它 · 只反映搭配频率</small></div>`;
+}
 /* 相似卡牌：同类同费 + 效果相近（伤害类型 / 治疗 / 护盾），与对比面板的替换建议同一算法 */
 function similarHtml(id: number): string {
   /* 不可构筑的条目（魔物 / 实体 / 变体）不参与「替换候选」——它们本来就不在牌组里 */
@@ -535,6 +553,8 @@ function renderDetailView(v) {
   /* 事实区（获取 / 目标 / 状态 / 热度）合并成一块，避免五六条同权重的行
      把正文切碎；不可构筑条目没有热度，自动少一行。 */
   const factsBlock = (inner: string) => inner ? `<div class="dfacts">${inner}</div>` : "";
+  const addPreview = joinable ? draftAddPreview(id) : null;
+  const addHint = addPreview ? `<div class="dact-hint ${addPreview.level}">${esc(addPreview.text)}</div>` : "";
   const enemyNote = enemy
     ? `<div class="dnote enemy">PvE 魔物牌：酒馆挑战 / 邀约对局里的对手，不可加入牌组；技能与数值供备战参考。
        ${rawRec?.rel.links?.length ? `相关魔物：${rawRec.rel.links.map(l => `<button class="blchip" data-goto="${l}">${esc(nameOfId(l))}</button>`).join("")}` : ""}</div>` : "";
@@ -546,13 +566,13 @@ function renderDetailView(v) {
     html = `${nav}<div class="dimg"${artAttrs}${artTitle}>${cardArtHtml(id, { kind: "detail", alt: c.name })}</div>
       <div class="dinfo"><h2>${esc(c.name)}</h2>${c.storyTitle ? `<div class="dsub">${esc(c.storyTitle)}</div>` : ""}
       <div class="meta">${el ? `<span class="tagpill">${eleIcon(el)}${esc(ELE_ZH[el] || el)}</span>` : ""}${subs}${tags.map(t => `<span class="tagpill">${esc(t)}</span>`).join("")}<span class="tagpill">生命 ${c.stats.hp}</span><span class="tagpill">充能上限 ${enPips(c.stats.maxEnergy || 0)}</span><span class="tagpill">${esc(c.version || "")}</span>${state.asOfVersion ? `<span class="tagpill asof">按 ${esc(state.asOfVersion)}</span>` : ""}</div>
-      ${acts}
+      ${acts}${addHint}
       ${enemyNote}${factsBlock(obtainHtml(c) + popHtml(v.id))}${variantsHtml(rawRec)}${asOfNote}
       ${c.desc.story ? `<div class="dtext dstory">${esc(c.desc.story)}</div>` : ""}
       ${(() => { const s = skillsHtml(id); return s ? `<div class="sk-sec">角色技能 <small>${c.stats.maxEnergy ? "充能上限 " + c.stats.maxEnergy : ""}</small></div>` + s : ""; })()}
       ${equipSkillsHtml(id)}
       ${historyHtml(c)}
-      ${charTalentChips(id)}${backlinkHtml(c.name, id)}${similarHtml(v.id)}</div>`;
+      ${charTalentChips(id)}${backlinkHtml(c.name, id)}${partnersHtml(id)}${similarHtml(v.id)}</div>`;
   } else if (e) {
     const tags = e.stats.tags;
     const dreqs = e.reqs.deck;
@@ -577,7 +597,7 @@ function renderDetailView(v) {
     html = `${nav}<div class="dimg"${artAttrs}${artTitle}>${cardArtHtml(id, { kind: "detail", alt: e.name })}</div>
       <div class="dinfo"><h2>${esc(e.name)}</h2>${e.storyTitle ? `<div class="dsub">${esc(e.storyTitle)}</div>` : ""}
       <div class="meta"><span class="tagpill">${esc(e.typeZh)}</span>${eEl ? `<span class="tagpill">${eleIcon(eEl)}${esc(ELE_ZH[eEl] || eEl)}</span>` : ""}${costHtml(e.stats.cost)}${tags.map(t => `<span class="tagpill">${esc(t)}</span>`).join("")}${e.rel.relatedCharacterId ? `<span class="tagpill">关联：${esc(nameOfId(e.rel.relatedCharacterId))}</span>` : ""}<span class="tagpill">${esc(e.version || "")}</span>${state.asOfVersion ? `<span class="tagpill asof">按 ${esc(state.asOfVersion)}</span>` : ""}</div>
-      ${acts}
+      ${acts}${addHint}
       ${factsBlock(obtainHtml(e) + targetsHtml(e) + buffHtml(e) + popHtml(v.id))}${variantsHtml(rawRec)}${asOfNote}
       ${e.desc.story ? `<div class="dtext dstory">${esc(e.desc.story)}</div>` : ""}
       ${e.domain === "field" ? `<div class="dnote">对局实体：由技能或卡牌效果在对局中生成，不可加入牌组。</div>` : ""}

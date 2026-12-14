@@ -11,9 +11,11 @@ import { loadMatches, pruneMatches } from "./data/matches";
 import { loadRecentCards, pruneRecentCards, refreshRecentStrip } from "./46-recent";
 import { termEntries } from "./40-concepts";
 import { skillOf, showSkill, renderSkillsView } from "./47-skills";
-import { beginRenameDeck, closeDraftPanel, deleteDeckById, draftClear, draftEncode, draftLoadCurrent, draftRemoveCard, draftRemoveChar, draftSetCount, duplicateDeck, loadDraft, newDeck, openDraftPanel, pruneDraft, renderDraft, renderDraftPanel, syncFromActive, toggleDraftPanel } from "./80-deck";
+import { beginRenameDeck, closeDraftPanel, deleteDeckById, draftClear, draftEncode, draftLoadCurrent, draftRemoveCard, draftRemoveChar, draftSetCount, duplicateDeck, loadDraft, newDeck, openDraftPanel, pruneDraft, renderDraft, renderDraftPanel, setActiveDeckById, syncFromActive, toggleDraftPanel } from "./80-deck";
 import { overlayClose, overlayOpen, showDetail, showDetailAt, showHelp, showTermModal, syncOverlayToHash, lightboxOpen, lightboxStep, closeLightbox } from "./90-detail";
 import { closePalette, openPalette, paletteOpen, setPaletteActions } from "./56-palette";
+import { bindSearchDeckNav, registerBuiltinSearchProviders } from "./72-search-providers";
+import { applyViewSpec, bindSavedViewNav, copyViewLink, loadSavedViews, parseViewHash, promptSaveCurrentView, registerSavedViewProvider } from "./86-saved-views";
 import { state } from "./data/state";
 import { recordOfId } from "./data/records";
 import { ICON_AUTO, ICON_DB, ICON_FONT, ICON_HELP, ICON_MOON, ICON_RANDOM, ICON_SEARCH, ICON_SUN, SAMPLE, STORAGE_KEYS } from "./core/resources";
@@ -445,6 +447,22 @@ function routeHash() {
       catch (e) { clearSkeleton("view-browse"); setStatus("加载失败：" + (e as Error).message, "err"); }
     })();
   }
+  if (h.startsWith("v=")) {
+    /* 可分享的命名视图：#v= + URL 编码的 ViewSpec；应用后保持 #v= 不改写成 #b=，
+       对方刷新 / 再分享仍是同一个视图。 */
+    const spec = parseViewHash(h);
+    return (async () => {
+      try {
+        await ensureData();
+        if (!spec) throw new Error("视图链接无效");
+        applyViewSpec(spec);
+        switchView("browse");
+      } catch (e) {
+        setStatus("视图链接无效，已回到卡库", "err");
+        switchView("browse");
+      }
+    })();
+  }
   if (raw.startsWith("b=")) {
     /* b= 的参数各自在 parseBrowseHash 里解码一次：传原始 hash，不再整体预解码
        （双重解码让检索词里的字面 % 变成 URIError） */
@@ -571,6 +589,8 @@ function setupPalette(): void {
     try { act.run(); } catch (e) { toast("导出失败：" + (e as Error).message, true); }
   };
   setPaletteActions([
+    { group: "快捷", label: "保存当前视图", hint: "命名当前筛选 / 排序 / 时间机器", keywords: "view 视图 保存 书签", run: () => { leaveOverlay(); promptSaveCurrentView(); } },
+    { group: "快捷", label: "复制当前视图链接", hint: "把这一屏筛选状态分享给别人", keywords: "view 视图 链接 分享", run: () => { leaveOverlay(); copyViewLink(); } },
     { group: "页面", label: "卡库浏览", hint: "筛选 / 检索全部卡牌", keywords: "browse 查卡 卡库", run: () => go("browse") },
     { group: "页面", label: "牌组 · 卡面", hint: "查看当前牌组的卡面", keywords: "deck grid 牌组", run: () => go("grid") },
     { group: "页面", label: "牌组 · 列表", hint: "按费用 / 类型查看牌表", keywords: "deck list 牌表", run: () => go("list") },
@@ -613,6 +633,11 @@ export function boot(): void {
   loadOwned();
   loadMatches();
   loadRecentCards();
+  loadSavedViews();
+  registerBuiltinSearchProviders();
+  registerSavedViewProvider();
+  bindSearchDeckNav(id => { setActiveDeckById(id); switchView("grid"); });
+  bindSavedViewNav(() => switchView("browse"));
   renderDraft();
   /* 刷新后恢复牌组视图：state.current 是内存态，不持久化；若当前牌组已完整，
      静默重建卡面 / 列表（不写地址栏、不写历史、不改状态栏），避免「牌组栏显示

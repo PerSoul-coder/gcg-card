@@ -26,6 +26,8 @@ import "./88-compare";
 import "./90-detail";
 import "./54-kb";
 import "./56-palette";
+import "./72-search-providers";
+import "./86-saved-views";
 import "./93-contextmenu";
 import "./95-export";
 import "./96-share";
@@ -34,6 +36,7 @@ import "./98-textimport";
 import "./49-cache";
 import "./51-pwa";
 import "./82-doctor";
+import "./83-version-impact";
 import { boot } from "./99-main";
 
 /* 启动必须是最后一个顶层副作用：入口模块体在所有依赖模块体之后求值，

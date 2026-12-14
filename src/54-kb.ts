@@ -21,7 +21,9 @@ import { toggleFav } from "./45-pool";
 import { browseTile } from "./85-views";
 import { overlayClose, showDetail, showDetailAt } from "./90-detail";
 import { activeDeckId, decks, draftAdd, importDeckAs } from "./80-deck";
-import { clearOwned, isOwned, owned } from "./data/ownership";
+import { addOwned, clearOwned, isOwned, owned } from "./data/ownership";
+import { deckAnalysis } from "./82-doctor";
+import { versionImpact } from "./83-version-impact";
 import { addMatch, clearMatches, fmtMatchTime, matchStats, matches, removeMatch } from "./data/matches";
 import type { WinSplit } from "./data/matches";
 import {
@@ -34,7 +36,7 @@ import { betaAdded, betaChanged, betaEnabled, betaVersion, setBetaEnabled } from
 import { costText } from "./30-deps";
 import { linkify } from "./40-concepts";
 import { ELE_ZH, ICON_X, imgIcon } from "./core/resources";
-import type { CostEntry, GcgRecord, KqmDeck, NewsItem, PoolEntry, SquareDeck } from "./types";
+import type { CostEntry, Draft, GcgRecord, KqmDeck, NewsItem, PoolEntry, SquareDeck } from "./types";
 
 /* ---------- 分区与状态 ---------- */
 const KB_SECTIONS: Array<{ id: string; label: string; hint: string }> = [
@@ -71,8 +73,13 @@ function kbHash(): string {
   return "#kb=" + kbState.sec + (p.length ? "&" + p.join("&") : "");
 }
 function syncKbHash(): void { safeReplaceState(null, kbHash()); }
-/** 从详情页「看牌组」等入口打开资料库（切换页签并带上筛选）。 */
-export function openKb(sec: string, extra: { ver?: string; card?: number | null; kind?: string } = {}): void {
+/** 从详情页「看牌组」/ 全局检索等入口打开资料库（切换页签并带上筛选）。
+ *  额外参数只用于「把用户送到正确的一屏」：deckQ 搜某套社区牌组、rulesCh/Q 定位规则章、
+ *  src 选择广场/ KQM；它们不写进 #kb= 深链，属于一次性的上下文。 */
+export function openKb(sec: string, extra: {
+  ver?: string; card?: number | null; kind?: string;
+  deckQ?: string; src?: "square" | "kqm"; rulesCh?: number; rulesQ?: string;
+} = {}): void {
   /* 单一入口：从详情 / 帮助里跳过来时先收起弹层，否则资料库被盖在弹层下面 */
   overlayClose();
   kbState.sec = secOf(sec).id;
@@ -80,6 +87,11 @@ export function openKb(sec: string, extra: { ver?: string; card?: number | null;
   kbState.trio = null;
   if (extra.ver != null) kbState.ver = extra.ver;
   if (extra.kind != null) kbState.metaKind = extra.kind as NewsItem["kind"];
+  /* 这些是「一次性的定位参数」：打开时不传就清空，避免上次搜索词的幽灵筛选。 */
+  kbState.deckQ = extra.deckQ != null ? extra.deckQ : "";
+  if (extra.src != null) kbState.src = extra.src;
+  kbState.rulesCh = extra.rulesCh != null ? (Number(extra.rulesCh) || 0) : 0;
+  kbState.rulesQ = extra.rulesQ != null ? extra.rulesQ : "";
   kbState.more = 0; kbState.openDeck = -1;
   syncKbHash();
   switchView("kb");
@@ -90,13 +102,16 @@ export function applyKbHash(h: string): boolean {
   if (!m) return false;
   kbState.sec = secOf(m[1]).id;
   kbState.card = null; kbState.trio = null; kbState.metaKind = ""; kbState.more = 0; kbState.openDeck = -1;
+  kbState.deckQ = ""; kbState.rulesQ = ""; kbState.rulesCh = 0;
   for (const kv of (m[2] || "").split("&")) {
     const i = kv.indexOf("=");
     if (i < 0) continue;
     const k = kv.slice(0, i), v = kv.slice(i + 1);
     /* 深链可能在数据就绪前解析：先记下 id，渲染时再校验是否存在（否则首屏会丢掉 card 过滤） */
     if (k === "card" && Number.isFinite(Number(v)) && Number(v) > 0) kbState.card = Number(v);
-    else if (k === "v" && historyVersions().includes(v)) kbState.ver = v;
+    /* 数据未就绪时 historyVersions() 还是空数组，不能在这一步丢掉合法版本；
+       先按格式记下，渲染时再由 verResultsHtml / verCtlHtml 按真实版本表校验。 */
+    else if (k === "v" && /^v\d+(?:\.\d+)*$/.test(v)) kbState.ver = v;
     else if (k === "src" && v === "kqm") kbState.src = "kqm";
     else if (k === "k" && v in NEWS_KIND_ZH) kbState.metaKind = v as NewsItem["kind"];
   }
@@ -130,7 +145,7 @@ function fieldChangeText(f: string, pair: unknown[] | undefined): string {
 function verResultsHtml(): string {
   const vers = historyVersions();
   if (!vers.length) return `<div class="empty-hint slim">没有版本调整史数据</div>`;
-  const v = kbState.ver || vers[vers.length - 1];
+  const v = vers.includes(kbState.ver) ? kbState.ver : vers[vers.length - 1];
   const i = vers.indexOf(v);
   const prev = i > 0 ? vers[i - 1] : "";
   const dg = versionDigest(v);
@@ -167,15 +182,28 @@ function verResultsHtml(): string {
     }
   }
   const shown = rows.slice(0, Math.min(rows.length, 40 + kbState.more));
+  const impacts = versionImpact(v, decks);
+  const impactBlock = decks.length
+    ? `<div class="sk-sec">我的牌组影响 <small>${impacts.length} 套受影响</small></div>
+       ${impacts.length ? `<div class="kb-impact">${impacts.map(im => `<details class="kb-impact-item">
+          <summary><b>${esc(im.deckName)}</b><small>${im.changed.length ? `调整 ${im.changed.length} 张` : ""}${im.changed.length && im.unavailable.length ? " · " : ""}${im.unavailable.length ? `当时缺失 ${im.unavailable.length} 张` : ""}</small></summary>
+          <div class="kb-impact-chips">
+            ${im.changed.map(c => `<button class="blchip" data-vgoto="${c.id}" title="${esc(c.fields.map(f => FIELD_ZH[f] || f).join(" / ") || "技能调整")}">${esc(c.name)}</button>`).join("")}
+            ${im.unavailable.map(c => `<button class="blchip miss" data-vgoto="${c.id}" title="这张牌在 ${esc(v)} 时尚未加入（${esc(c.since || "未知版本")}）">${esc(c.name)} · ${esc(c.since || "未加入")}</button>`).join("")}
+          </div>
+        </details>`).join("")}</div>`
+          : `<div class="dnote">按 ${esc(v)} 检查：当前 ${decks.length} 套牌组没有版本调整或当时缺失的牌。</div>`}`
+    : "";
   return `
     <div class="kb-statline"><span>新增 <b>${added.length}</b> 张可构筑的牌</span><span>调整 <b>${rows.length}</b> 张（其中纯文案 ${textOnly}）</span>${v === dsLatestVersion() ? `<span class="kb-now">当前版本</span>` : ""}</div>
+    ${impactBlock}
     ${added.length ? `<div class="sk-sec">本版本新增 <small>${added.length}</small></div><div class="card-grid">${added.slice(0, 40).map(x => browseTile(x, false)).join("")}</div>` : `<div class="dnote">这个版本没有新增可构筑的牌。</div>`}
     ${shown.length ? `<div class="sk-sec">本版本调整 <small>${rows.length}</small></div><div class="kb-chlist">${shown.join("")}</div>` : ""}
     ${rows.length > shown.length ? `<button class="kb-more" data-kbmore="1">再显示 ${Math.min(CHUNK, rows.length - shown.length)} 条（还有 ${rows.length - shown.length} 条）</button>` : ""}`;
 }
 function verCtlHtml(): string {
   const vers = historyVersions();
-  const v = kbState.ver || vers[vers.length - 1] || "";
+  const v = vers.includes(kbState.ver) ? kbState.ver : (vers[vers.length - 1] || "");
   const i = vers.indexOf(v);
   return `<div class="kb-ctl">
     <button class="lbtn" data-kbver="${esc(vers[Math.max(0, i - 1)] || v)}"${i <= 0 ? " disabled" : ""} title="上一个版本">‹ ${i > 0 ? esc(vers[i - 1]) : "最早"}</button>
@@ -351,6 +379,47 @@ function metaResultsHtml(): string {
 /* ============================================================
    收藏进度
    ============================================================ */
+interface LedgerRow { id: number; name: string; kind: string; text: string; total: number; deckNames: string[] }
+
+/** 缺卡总账：跨全部牌组汇总「我的拥有」缺口，而不是只看当前牌组医生。
+ *  同一张卡在 N 套牌里缺，只出现一行；数量是各套缺口之和。 */
+function missingLedger(): LedgerRow[] {
+  if (!owned.size) return [];
+  const map = new Map<number, LedgerRow>();
+  for (const d of decks) {
+    const ana = deckAnalysis({ chars: [...d.chars], cards: new Map(d.cards) } as Draft, "");
+    for (const m of ana.missing) {
+      const cur = map.get(m.id) || { id: m.id, name: m.name, kind: m.kind || "其他", text: m.text || "", total: 0, deckNames: [] };
+      cur.total += m.count;
+      if (!cur.deckNames.includes(d.name)) cur.deckNames.push(d.name);
+      map.set(m.id, cur);
+    }
+  }
+  return [...map.values()].sort((a, b) => b.deckNames.length - a.deckNames.length || b.total - a.total || a.name.localeCompare(b.name, "zh"));
+}
+
+function ledgerHtml(): string {
+  const rows = missingLedger();
+  const head = `<div class="sk-sec">缺卡总账 <small>${decks.length} 套牌 · ${rows.length} 种缺卡</small></div>`;
+  if (!owned.size) {
+    return `${head}<div class="dnote">先在上方或卡牌详情里标记「拥有」，这里会跨全部牌组合并还缺哪些牌、各缺几套——不用逐套打开医生。</div>`;
+  }
+  if (!rows.length) return `${head}<div class="ana-ok">按「我的拥有」标记：全部牌组的牌都已拥有。</div>`;
+  const rowHtml = (r: LedgerRow) => `<div class="kb-ledger-row">
+      <button class="kb-ledger-name" data-vgoto="${r.id}" title="查看获取方式与详情">${esc(r.name)}</button>
+      <span class="kb-ledger-kind">${esc(r.kind)}</span>
+      <span class="kb-ledger-meta" title="${esc(r.deckNames.join(" / "))}">缺于 ${r.deckNames.length} 套 · ${r.total} 张</span>
+      <button class="kb-ledger-own" data-kbown="${r.id}" title="标记为已拥有">标记拥有</button>
+    </div>`;
+  /* 多牌组时可能有几十种缺卡：首屏先给 12 种，其余折叠，避免总账本身变成一面墙。 */
+  const shown = rows.slice(0, 12), rest = rows.slice(12);
+  const restBlock = rest.length
+    ? `<details class="kb-ledger-all"><summary>展开其余 ${rest.length} 种缺卡</summary><div class="kb-ledger">${rest.map(rowHtml).join("")}</div></details>`
+    : "";
+  return `${head}<div class="kb-ledger">${shown.map(rowHtml).join("")}</div>${restBlock}
+    <div class="kb-ledger-actions"><button class="lbtn primary" data-kbownall="1">全部标记拥有（${rows.length} 种）</button><button class="lbtn" data-kbcopymiss="1">复制缺卡清单</button></div>`;
+}
+
 function collResultsHtml(): string {
   /* 拥有进度按获取方式拆：直接告诉玩家「还差哪一类没拿齐」 */
   const groups = new Map<string, { total: number; own: number }>();
@@ -376,6 +445,7 @@ function collResultsHtml(): string {
   const grp = (title: string, open: boolean, body: string, n: number) =>
     `<details class="kb-coll"${open ? " open" : ""}><summary>${title} <small>${n}</small></summary>${body}</details>`;
   return `${ownedBlock}
+    ${ledgerHtml()}
     ${grp("卡背", false, `<div class="kb-collgrid">${backs.map(b => `<div class="kb-collcard"><b>${esc(b.name)}</b>${b.rarity ? `<span class="kb-rarity">${"★".repeat(Math.min(5, b.rarity))}</span>` : ""}<p>${esc(b.description || "")}</p><small>${esc(b.source || "")}</small></div>`).join("")}</div>`, backs.length)}
     ${grp("牌盒", false, `<div class="kb-collgrid">${boxes.map(b => `<div class="kb-collcard"><b>${esc(b.name)}</b><p>${esc(b.description || "")}</p><small>${esc(b.source || "")}</small></div>`).join("")}</div>`, boxes.length)}
     ${grp("牌手等级奖励", false, `<div class="kb-lvlist">${rewards.slice().sort((a, b) => a.id - b.id).map(r => `<div class="kb-lv"><b>Lv.${esc(String(r.id))}</b><small>经验 ${r.exp}</small><p>${esc((r.unlock || "").replace(/\n/g, " · "))}</p><div class="kb-lvrew">${(r.rewards || []).map(x => `<span class="tagpill">${esc(x.name)} ×${x.count}</span>`).join("")}</div></div>`).join("")}</div>`, rewards.length)}
@@ -464,9 +534,13 @@ function matchResultsHtml(): string {
       const rate = Math.round(r.wins / r.n * 1000) / 10;
       return `<div class="kb-mtrow"><span class="kb-mtname">${esc(r.name)}</span>${bar(r.wins / r.n * 100)}<span class="kb-mtnum">${rate}% <small>(${r.wins}/${r.n})</small></span></div>`;
     }).join("")}</div>`;
+  const deckRows = st.byDeck.map(x => ({
+    name: decks.find(d => d.id === x.deckId)?.name || "临时导入 / 已删除牌组",
+    n: x.n, wins: x.wins,
+  }));
   return `<div class="kb-winrow">${winCell(st)}${winCell(st.first)}${winCell(st.second)}</div>
     <div class="kb-note-line">总战绩 / 先手 / 后手。样本量小于 10 局时胜率波动很大，别当结论用。</div>
-    <div class="kb-mtwocol">${table("按对手角色", st.vsChar)}${table("按我方角色", st.withChar)}</div>
+    <div class="kb-mtwocol">${table("按我的牌组", deckRows)}${table("按对手角色", st.vsChar)}${table("按我方角色", st.withChar)}</div>
     <div class="sk-sec">对局列表 <small>${st.n}</small></div>
     <div class="kb-mlist">${matches.slice(0, 50 + kbState.more).map(m => `<div class="kb-mrec${m.win ? " win" : " lose"}">
         <span class="kb-mrl">${m.win ? "胜" : "负"}</span>
@@ -654,6 +728,28 @@ $("view-kb").addEventListener("click", ev => {
   if (betaBtn) { setBetaEnabled(!betaEnabled()); renderKbResults(); return; }
   const ownClr = hit("[data-kbownclear]");
   if (ownClr) { clearOwned(); toast("已清空拥有标记"); renderKbResults(); return; }
+  const ownOne = hit("[data-kbown]");
+  if (ownOne) {
+    const n = addOwned([Number(ownOne.dataset.kbown)]);
+    renderKbResults();
+    toast(n ? "已标记为拥有" : "这张牌已经标记过");
+    return;
+  }
+  const ownAll = hit("[data-kbownall]");
+  if (ownAll) {
+    const ids = missingLedger().map(r => r.id);
+    const n = ids.length ? addOwned(ids) : 0;
+    renderKbResults();
+    toast(n ? `已标记 ${n} 种缺卡为拥有` : "没有可标记的缺卡");
+    return;
+  }
+  const copyMiss = hit("[data-kbcopymiss]");
+  if (copyMiss) {
+    const rows = missingLedger();
+    const text = ["缺卡总账（" + rows.length + " 种）", ...rows.map(r => `- ${r.name} ×${r.total} · ${r.kind} · 缺于 ${r.deckNames.length} 套`)].join("\n");
+    copyText(text).then(() => toast("缺卡清单已复制"), () => toast("复制失败", true));
+    return;
+  }
   const mDel = hit("[data-kbmdel]");
   if (mDel) { removeMatch(Number(mDel.dataset.kbmdel)); renderKbResults(); return; }
   const mClr = hit("[data-kbmclear]");
@@ -686,4 +782,4 @@ document.addEventListener("click", ev => {
 let switchView: (name: string) => void = () => {};
 /** 99-main 在模块求值后注入 switchView（两者互相引用，延迟绑定避免循环导入的求值期依赖）。 */
 export function bindKbSwitch(fn: (name: string) => void): void { switchView = fn; }
-export { KB_SECTIONS, kbState, kbHash, CHUNK };
+export { KB_SECTIONS, kbState, kbHash, CHUNK, missingLedger };

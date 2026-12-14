@@ -8,6 +8,8 @@ import { skillsOf } from "./47-skills";
 import { linkify } from "./40-concepts";
 import { overlayBack, overlayOpen, renderOverlay, topView } from "./90-detail";
 import { draftEncode } from "./80-deck";
+import { deckAnalysis } from "./82-doctor";
+import { owned } from "./data/ownership";
 import { parseShareIds } from "./60-parse";
 import { dataReady, ensureData } from "./20-data";
 import { state } from "./data/state";
@@ -312,6 +314,19 @@ function deckHeadHtml(tag, d) {
   return `<div class="dd-deck"><b>牌组 ${tag}</b><span class="dd-chars">${chars}</span>
     <small>${d.charIds.length} 名角色 · ${d.cardIds.length} 张行动牌</small></div>`;
 }
+/* 牌组对比工作台：对比差异之外，把两套牌的成本 / 容量 / 医生问题也并排。
+   只展示确定性读数；不改动对比结果，也不做强度评分。 */
+function deckAnaLine(d) {
+  const cards = new Map<number, number>();
+  for (const id of d.cardIds || []) cards.set(Number(id), (cards.get(Number(id)) || 0) + 1);
+  const a = deckAnalysis({ chars: (d.charIds || []).map(Number), cards }, "");
+  const n = (lv: string) => a.issues.filter(i => i.level === lv).length;
+  const missing = owned.size ? a.missing.length : 0;
+  const s = a.stats;
+  return `${s.avgDice.toFixed(2)} 骰 · 战斗 ${s.combatActions}/${s.cardCount} · 支援 ${s.support} · 武器 ${s.weapons} · 圣遗物 ${s.artifacts}`
+    + (n("err") ? ` · 错误 ${n("err")}` : "") + (n("warn") ? ` · 警告 ${n("warn")}` : "")
+    + (missing ? ` · 缺卡 ${missing} 种` : "");
+}
 function distTable(label, keys, a, b) {
   const rows = keys.map(k => {
     const av = a[k] || 0, bv = b[k] || 0, d = bv - av;
@@ -345,6 +360,7 @@ function renderDeckDiffRes(res, showSame) {
       <span class="dd-tag same">相同 <b>${res.same.length}</b> 种</span>
       ${charLine}
     </div>
+    <div class="dd-ana"><span><b>牌组 A</b>${esc(deckAnaLine(res.A))}</span><span><b>牌组 B</b>${esc(deckAnaLine(res.B))}</span></div>
     <div class="dd-sec">
       <h3>行动牌差异 <button class="dd-mini${showSame ? " on" : ""}" data-dd-all="1">${showSame ? "只看差异" : `显示相同（${res.same.length}）`}</button></h3>
       ${shown.length ? `<table class="dd-table">

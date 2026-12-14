@@ -1101,6 +1101,9 @@ body.cmp-on .wrap { padding-bottom: 180px; }
 .dd-chars { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0; }
 .dd-chip { display: inline-flex; align-items: center; gap: 3px; font-size: var(--fs-12); color: var(--text-2); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; }
 .dd-sum { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.dd-ana { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; margin: 8px 0 2px; }
+.dd-ana > span { padding: 7px 10px; border: 1px dashed var(--line); border-radius: 8px; color: var(--text-3); font-size: var(--fs-11); line-height: 1.7; }
+.dd-ana b { color: var(--gold-dim); font-weight: normal; margin-right: 7px; letter-spacing: 1px; }
 .dd-tag { font-size: var(--fs-12); padding: 3px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg2); color: var(--dim); }
 .dd-tag b { color: var(--text); }
 .dd-tag.add { color: var(--ok); border-color: rgba(125,196,131,.35); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
@@ -1575,6 +1578,8 @@ html[data-theme="light"] .noart[data-kind="enemy"] { --shell-c: #7a3fa0; --shell
 .detail .dacts .dact-utils { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; padding-left: 10px; border-left: 1px solid var(--line); }
 .detail .dacts .dact-utils .lbtn { padding: 7px 8px; border-color: transparent; background: none; color: var(--dim); }
 .detail .dacts .dact-utils .lbtn:hover { color: var(--gold); border-color: var(--gold-dim); }
+.dact-hint { margin: -7px 0 12px; padding: 7px 11px; border-left: 2px solid var(--warn); border-radius: 0 7px 7px 0; background: color-mix(in srgb, var(--warn) 8%, transparent); color: var(--text-3); font-size: var(--fs-12); line-height: 1.6; }
+.dact-hint.block { border-left-color: var(--err); background: color-mix(in srgb, var(--err) 8%, transparent); }
 .detail .dfacts { margin: 15px 0 6px; padding: 2px 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.024); }
 .detail .dfacts > .drel { margin: 0; padding: 9px 0; border-top: 1px solid var(--line-soft); align-items: flex-start; }
 .detail .dfacts > .drel:first-child { border-top: 0; }
@@ -1658,3 +1663,33 @@ html[data-theme="light"] .noart[data-kind="enemy"] { --shell-c: #7a3fa0; --shell
 .ana-sim-score { flex: none; color: var(--gold); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
 .ana-sim-go { flex: none; padding: 2px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--text-3); font-size: var(--fs-11); cursor: pointer; }
 .ana-sim-go:hover { color: var(--gold); border-color: var(--gold-dim); }
+
+/* ===== 收藏进度 · 缺卡总账 ===== */
+.kb-ledger { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: rgba(255,255,255,.02); }
+.kb-ledger-row { display: flex; align-items: center; gap: 8px; padding: 7px 11px; border-top: 1px solid var(--line-soft); }
+.kb-ledger-row:first-child { border-top: 0; }
+.kb-ledger-name { flex: 0 1 auto; min-width: 0; padding: 2px 0; border: 0; background: none; color: var(--text-2); text-align: left; font-size: var(--fs-13); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-ledger-name:hover { color: var(--gold); }
+.kb-ledger-kind { flex: none; padding: 1px 7px; border: 1px solid var(--line); border-radius: 9px; color: var(--dim); font-size: var(--fs-11); }
+.kb-ledger-meta { flex: 1; min-width: 0; color: var(--dim); text-align: right; font-size: var(--fs-11); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-ledger-own { flex: none; padding: 4px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg2); color: var(--text-3); font-size: var(--fs-11); cursor: pointer; }
+.kb-ledger-own:hover { color: var(--ok); border-color: var(--ok); }
+.kb-ledger-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.kb-ledger-all { margin-top: 6px; }
+.kb-ledger-all > summary { cursor: pointer; color: var(--gold-dim); font-size: var(--fs-12); padding: 6px 2px; }
+.kb-ledger-all > summary:hover { color: var(--gold); }
+.kb-impact { display: grid; gap: 6px; }
+.kb-impact-item { border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; background: rgba(255,255,255,.02); }
+.kb-impact-item > summary { cursor: pointer; display: flex; align-items: baseline; gap: 8px; }
+.kb-impact-item > summary b { color: var(--text-2); font-size: var(--fs-13); font-weight: normal; }
+.kb-impact-item > summary small { color: var(--dim); font-size: var(--fs-11); }
+.kb-impact-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.blchip.miss { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.blchip small { color: var(--dim); font-size: .86em; margin-left: 2px; }
+.dnote-inline { color: var(--dim); font-size: var(--fs-11); }
+@media (max-width: 700px) {
+  .kb-ledger-row { flex-wrap: wrap; gap: 4px 8px; }
+  .kb-ledger-name { flex: 1 1 calc(100% - 76px); }
+  .kb-ledger-meta { flex: 1 1 100%; text-align: left; }
+  .kb-ledger-own { margin-left: auto; }
+}

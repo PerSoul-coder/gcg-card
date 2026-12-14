@@ -865,7 +865,16 @@ TermEntry desc/story 下沉后，同构哑弹与散落约定的清除：
 
 ### 19.5 验收
 
-- `npm run check` 0 错误；`npm test` 20/20；`npm run build` / `build:site` 通过。
+- `npm run check` 0 错误；`npm test` 21/21；`npm run build` / `build:site` 通过。
 - 1280×800：详情顶栏三项、行动一行、事实成组、技能分节；390×844：顶栏单行、卡面 200px、主行动整行、五个页签整行放下。
 - 指令面板：空态动作 + 最近查看；输入「甘雨」显示角色 / 装备牌 / 技能命中，Enter 打开详情；输入「导出」显示六个导出动作。
 - 社区参照：示例牌组前三套相近度 75%+，点击载入后副本身份与 100% 自身命中均正确。
+
+### 19.6 能力层 Phase 1 / 2（2026-12-15）
+
+- `core/search-registry.ts` 是纯注册表；`72-search-providers.ts` 把卡牌、最近、我的牌组、社区牌组、规则、情报、版本、我的视图接入 palette。palette 不再直接 import 数据模块。
+- `86-saved-views.ts` 的 `ViewSpec` 只含可分享字段；本地保存与 `#v=` 分享共用同一套 capture/apply，`#v=` 打开时不改写链接。
+- `83-version-impact.ts` 用 `historyOf + availableAt + versionCmp` 将版本动态 join 到个人牌组；`54-kb` 收藏进度新增跨牌组缺卡总账，超过 12 种折叠。
+- `draftAddPreview` 在详情行动行下方提前说明角色槽 / 同名 / 秘传 / 总数 / 门槛 / 支援位问题，与 `deckProblems` 同一判定源。
+- 关系补充只做确定性数据：角色详情「样本同队」按社区样本出现次数统计，不引入胜率或强度结论。
+- 验收：`test-capabilities.mjs`、21/21 测试、`#v=` / 缺卡总账 / v5.0 影响 / 角色槽预检均通过浏览器实测。

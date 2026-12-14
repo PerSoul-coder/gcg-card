@@ -196,7 +196,7 @@ Liquipedia（无分区）、ambr.top / hakush.in（TLS 不通）、Honey Impact�
 | `src/85-views.ts` / `src/90-detail.ts` | 新筛选维度 / 截至版本 / 拥有 / 热度 / 相似 / 变体 / @v 深链 / 拥有标记 |
 | `src/80-deck.ts` | 医生接入面板；备份 v2；社区牌组导入 |
 | `src/96-share.ts` | 分享图 v3 |
-| `tests/` | 20 个文件；修掉两个空转测试；新增 `test-replay` |
+| `tests/` | 21 个文件；修掉两个空转测试；新增 `test-replay` / `test-capabilities` |
 | `README.md` / `docs/DESIGN.md` | 回写 |
 
 ---
@@ -217,6 +217,20 @@ Liquipedia（无分区）、ambr.top / hakush.in（TLS 不通）、Honey Impact�
 | 启动恢复 | 刷新后若当前牌组完整，等数据就绪后静默重建卡面 / 列表，解决「牌组栏 3/3 + 卡面页尚未解析」 |
 
 验收：tsc 0；20/20 测试；桌面 1280×800 与 390×844 实机截图检查；指令面板搜索「甘雨」Enter 进详情、输入「导出」列出六个动作；社区参照载入副本后自身命中 100%。
+
+## 9d. 能力层 Phase 1 / 2（2026-12-15）
+
+| 项 | 交付 |
+| --- | --- |
+| SearchProvider | `core/search-registry.ts` + `72-search-providers.ts`：卡牌/概念、最近、我的牌组、社区牌组、规则、情报、版本、我的视图；palette 只做聚合 UI |
+| 命名视图 | `86-saved-views.ts`：12 维筛选 + 排序 + 时间机器 + 模式 + 检索词 → ViewSpec；localStorage 20 个；`#v=` 自包含分享 |
+| 缺卡总账 | `54-kb` 收藏进度：跨全部牌组合并缺卡，按缺卡套数排序；单张/全部标记拥有、复制清单；超过 12 种折叠 |
+| 版本影响 | `83-version-impact.ts`：目标版本之后仍有 balance/text 改动、或当时尚未存在的牌；版本页按牌组折叠展示 |
+| 加入前预检 | `draftAddPreview`：角色槽 / 同名上限 / 秘传 / 行动牌总数 / 构筑门槛 / 支援·武器·圣遗物位，在详情行动行下方提前说明 |
+| 对局仪表盘 | 对局记录新增「按我的牌组」表，复用 `matchStats.byDeck`；所有比例继续带 n |
+| 关系补充 | 角色详情新增「样本同队」搭档（出现次数，不是胜率） |
+
+验收：`tests/test-capabilities.mjs`；21/21 测试；浏览器验证 `#v=` 恢复筛选/排序、缺卡总账折叠与批量标记、v5.0 版本影响、角色槽满预检。
 
 ## 10. 非目标
 

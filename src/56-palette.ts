@@ -15,11 +15,7 @@
 import { $, esc } from "./core/dom";
 import { setModalLayer } from "./core/layers";
 import { ICON_SEARCH } from "./core/resources";
-import { MATCH_ZH, resultTypeLabel, searchCards } from "./70-search";
-import { pool } from "./45-pool";
-import { openTermName, showDetail } from "./90-detail";
-import { recentCards } from "./46-recent";
-import { recordOfId } from "./data/records";
+import { searchAllProviders, type SearchItem } from "./core/search-registry";
 
 export interface PaletteAction {
   group: string;
@@ -31,13 +27,7 @@ export interface PaletteAction {
   run: () => void;
 }
 
-interface PaletteItem {
-  group: string;
-  label: string;
-  sub?: string;
-  kind?: string;
-  run: () => void;
-}
+type PaletteItem = SearchItem;
 
 let actions: PaletteAction[] = [];
 let open = false;
@@ -63,50 +53,14 @@ export function paletteActionsFor(q: string, limit = 8): PaletteAction[] {
 
 function commandItem(a: PaletteAction): PaletteItem {
   /* 分组标题已经说明这是「指令」；每行再挂一枚「指令」chip 只是重复噪音。 */
-  return { group: a.group, label: a.label, sub: a.hint, run: a.run };
-}
-
-function recentItems(): PaletteItem[] {
-  const out: PaletteItem[] = [];
-  for (const id of recentCards().slice(0, 6)) {
-    const r = recordOfId(id);
-    if (!r) continue;
-    const kind = r.flags.enemy ? "魔物牌" : r.kind === "char" ? "角色" : r.typeZh || "卡牌";
-    out.push({ group: "继续浏览", label: r.name, sub: r.version || "", kind, run: () => showDetail(id) });
-  }
-  return out;
-}
-
-function searchItems(q: string): PaletteItem[] {
-  /* 全局面板不继承卡库的筛选 / 检索范围：显式传完整 pool 与全字段 scope，
-     否则用户在卡库里筛过「火 / 事件牌」后，Ctrl+K 搜别的牌会查无结果。 */
-  const hits = searchCards(q, {
-    corpus: pool,
-    scope: { title: true, pinyin: true, desc: true },
-    limit: 14,
-  });
-  return hits.map(h => {
-    const sub = h.alias ? `俗称：${h.alias}` : h.match && MATCH_ZH[h.match] ? MATCH_ZH[h.match] : (h.ver || "");
-    const kind = resultTypeLabel(h);
-    return {
-      group: "卡牌与概念",
-      label: h.name,
-      sub,
-      kind,
-      run: () => {
-        if ((h.kind === "char" || h.kind === "card") && h.id != null) showDetail(h.id);
-        else openTermName(h.name);
-      },
-    };
-  });
+  return { key: "cmd:" + a.group + ":" + a.label, group: a.group, label: a.label, sub: a.hint, run: a.run };
 }
 
 function buildItems(q: string): PaletteItem[] {
-  const parts: PaletteItem[] = [];
-  const cmd = paletteActionsFor(q, q ? 6 : 14).map(commandItem);
-  parts.push(...cmd);
-  if (q) parts.push(...searchItems(q));
-  else parts.push(...recentItems());
+  const parts = paletteActionsFor(q, q ? 6 : 18).map(commandItem);
+  /* provider 决定「哪些内容能被搜到」；palette 不再认识任何具体数据源。
+     空查询只让带 empty() 的 provider 贡献最近浏览 / 我的视图。 */
+  parts.push(...searchAllProviders(q, { limitPer: q ? 6 : 8, total: q ? 24 : 10 }));
   return parts;
 }
 

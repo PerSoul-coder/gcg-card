@@ -249,6 +249,32 @@ function deckProblems(): Array<{ text: string; ids: number[] }> {
     errs.push({ text: `${reqGapText(req, draft.chars)}——${names.join("、")}`, ids });
   return errs;
 }
+/* 加入前预检：详情页行动行下方提前说明「点了会发生什么」，避免加完才 toast 报错。
+   只做确定性判断，不预测强度；返回 null 表示没有需要提示的阻碍。 */
+export function draftAddPreview(id: number, d: Draft = draft): { level: "warn" | "block"; text: string } | null {
+  const e = recordOfId(id);
+  if (!e || e.share == null) return null;
+  if (isCharId(id)) {
+    if (d.chars.includes(id)) return null;
+    if (d.chars.length >= 3) return { level: "block", text: "角色槽已满（3/3），需先移出一名角色" };
+    return null;
+  }
+  const n = d.cards.get(id) || 0, max = copyLimit(e);
+  if (n >= max) return { level: "block", text: max === 1 ? "这是秘传牌，整套限 1 张" : `同名卡已满 ${n}/${max}` };
+  const total = [...d.cards.values()].reduce((a, c) => a + c, 0);
+  if (total >= 30) return { level: "block", text: "行动牌已满（30/30），需先移出一张" };
+  const bad = (e.reqs.deck || []).find(r => !deckReqMet(r, d.chars));
+  if (bad) return { level: "block", text: "无法加入：" + reqGapText(bad, d.chars) };
+  const countType = (type: string, tag: string) => [...d.cards].reduce((sum, [cid, c]) => {
+    const r = recordOfId(cid);
+    return sum + (r && (r.typeZh === type || (tag && r.stats.tagsRaw.includes(tag))) ? c : 0);
+  }, 0);
+  if (e.typeZh === "支援牌" && countType("支援牌", "") >= 4) return { level: "warn", text: "支援区已 4 张，加入后需要替换一张" };
+  if (e.stats.tagsRaw.includes("GCG_TAG_WEAPON") && countType("", "GCG_TAG_WEAPON") >= 3) return { level: "warn", text: "武器位已 3 张，加入后需要替换一张" };
+  if (e.stats.tagsRaw.includes("GCG_TAG_ARTIFACT") && countType("", "GCG_TAG_ARTIFACT") >= 3) return { level: "warn", text: "圣遗物位已 3 张，加入后需要替换一张" };
+  return null;
+}
+
 /* 牌组医生（deckAnalysis）已独立到 82-doctor.ts：规则越加越多，不再和存储 / 面板混在一个文件里。 */
 /* 生成分享码：格式硬校验（3 角色 + 30 张 + 秘传限 1 + 同名上限）→ 编码 → 解码自校验 */
 function draftEncode() {
