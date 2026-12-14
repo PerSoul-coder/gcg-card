@@ -638,6 +638,11 @@ export interface SkillEntry {
 /* ---------- 牌组存储 ----------
    两套形状是刻意分开的：持久化用元组数组（JSON 直存），内存操作用 Map（按 id 定位）。
    以前两者都是裸的 `[]` / `new Map()`，推断成 never，下游几十处属性访问全靠运气。 */
+export interface DeckRevision {
+  at: number;
+  chars: number[];
+  cards: Array<[number, number]>;
+}
 export interface Deck {
   /** 存储结构版本（normalizeDeck 落盘时写；旧数据缺失按 v1 处理后升级）。 */
   v?: 2;
@@ -651,6 +656,8 @@ export interface Deck {
   note?: string;
   /** 核心牌 id 清单（构筑依赖的少张数卡），概览条列出「仅 1 张」提醒；可缺省。 */
   core?: number[];
+  /** 最近几次保存前的快照（最多 8 个；只在内容真正变化时留点）。 */
+  revisions?: DeckRevision[];
   updatedAt: number;
 }
 

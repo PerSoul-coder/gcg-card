@@ -614,6 +614,7 @@ function setupPalette(): void {
     { group: "工具", label: "切换字号", hint: "标准 / 大 / 特大", keywords: "font 字号", run: () => $("btnFs").click() },
     { group: "工具", label: "对局回放页", hint: "导入 gi-tcg gameLog.json", keywords: "replay 回放", run: () => { if (location.protocol === "file:") { toast("单文件版不含回放页；请使用在线版或 site 目录", true); return; } window.open("replay.html", "_blank", "noopener"); } },
     { group: "工具", label: "快捷键与说明", hint: "完整操作手册", keywords: "help 帮助 快捷键", run: tool(() => showHelp()) },
+    { group: "导出", label: "牌组指南 · Markdown", hint: "牌表 + 医生摘要 + 读数", keywords: "export guide markdown 导出 指南 复盘", run: runExport("guide") },
     { group: "导出", label: "文本牌表 · 复制", hint: "带费用 / 数量的纯文本", keywords: "export text 导出 复制", run: runExport("text") },
     { group: "导出", label: "Markdown 牌表 · 复制", hint: "适合贴到论坛 / 文档", keywords: "export markdown md 导出", run: runExport("md") },
     { group: "导出", label: "结构化 JSON · 下载", hint: "完整牌组与拥有信息", keywords: "export json 导出 下载", run: runExport("json-dl") },

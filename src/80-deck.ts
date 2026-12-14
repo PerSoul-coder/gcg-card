@@ -50,6 +50,15 @@ function normalizeDeck(raw: unknown): Deck | null {
   };
   if (typeof r.note === "string" && r.note) d.note = r.note;
   if (Array.isArray(r.core)) d.core = r.core.map(Number).filter((n): n is number => Number.isFinite(n));
+  if (Array.isArray(r.revisions)) {
+    d.revisions = r.revisions.filter(v => v && Number.isFinite(v.at) && Array.isArray(v.chars) && Array.isArray(v.cards))
+      .slice(0, 8).map(v => ({
+        at: Number(v.at),
+        chars: (v.chars || []).map(Number).filter((n): n is number => Number.isFinite(n)),
+        cards: (v.cards || []).map(p => (Array.isArray(p) ? [Number(p[0]), Number(p[1])] : null))
+          .filter((p): p is [number, number] => !!p && Number.isFinite(p[0]) && Number.isFinite(p[1])),
+      }));
+  }
   return d;
 }
 function loadDecks() {
@@ -117,15 +126,44 @@ function syncFromActive() {
   draft.chars = a ? [...a.chars] : [];
   draft.cards = new Map(a ? a.cards.map(([id, c]) => [Number(id), c]) : []);
 }
-/* draft 门面 → 活动牌组并持久化（替代旧 saveDraft 语义） */
+/* draft 门面 → 活动牌组并持久化（替代旧 saveDraft 语义）。
+   每次真正改内容前留一份快照；连续点加号最多 8 份，够回看最近几次编辑，
+   不会把每次输入都写成无限历史。 */
+function sameDeckContent(a: Deck, chars: number[], cards: Array<[number, number]>): boolean {
+  if (a.chars.length !== chars.length || a.cards.length !== cards.length) return false;
+  for (let i = 0; i < chars.length; i++) if (a.chars[i] !== chars[i]) return false;
+  for (let i = 0; i < cards.length; i++) if (a.cards[i][0] !== cards[i][0] || a.cards[i][1] !== cards[i][1]) return false;
+  return true;
+}
 function saveDraft() {
   const a = activeDeck();
   if (a) {
-    a.chars = [...draft.chars];
-    a.cards = [...draft.cards].map(([id, c]) => [id, c]);
+    const nextChars = [...draft.chars];
+    const nextCards = [...draft.cards].map(([id, c]) => [id, c] as [number, number]);
+    if (!sameDeckContent(a, nextChars, nextCards)) {
+      const revs = a.revisions ? [...a.revisions] : [];
+      revs.unshift({ at: Date.now(), chars: [...a.chars], cards: a.cards.map(([id, c]) => [id, c]) });
+      a.revisions = revs.slice(0, 8);
+    }
+    a.chars = nextChars;
+    a.cards = nextCards;
     a.updatedAt = Date.now();
   }
   saveDecks();
+}
+/** 恢复牌组快照：当前内容先作为一条新快照保留，恢复本身也可再撤销。 */
+export function restoreDeckRevision(id: number, at: number): boolean {
+  const d = decks.find(x => x.id === id);
+  const rev = d && (d.revisions || []).find(x => x.at === at);
+  if (!d || !rev || !rev.chars.length && !rev.cards.length) return false;
+  const revs = d.revisions ? [...d.revisions] : [];
+  revs.unshift({ at: Date.now(), chars: [...d.chars], cards: d.cards.map(([cid, c]) => [cid, c]) });
+  d.revisions = revs.slice(0, 8);
+  d.chars = [...rev.chars];
+  d.cards = rev.cards.map(([cid, c]) => [cid, c]);
+  d.updatedAt = Date.now();
+  saveDecks(); syncFromActive(); renderDraft(); renderDraftPanel();
+  return true;
 }
 /* 恢复：读 decks；没有则迁移旧版单草稿；仍没有则建一个空牌组 */
 function loadDraft() {
@@ -411,6 +449,13 @@ function renderDraftPanel() {
     <div class="dk-list">${deckList}</div>
     <div class="dp-head dp-sub"><b>正在编辑：${esc(activeDeck()?.name || "")}</b>
       <span class="dp-acts"><button id="draftClear">清空</button></span></div>
+    ${(() => {
+      const revs = activeDeck()?.revisions || [];
+      if (!revs.length) return "";
+      return `<details class="dk-revs"><summary>历史版本 <small>${revs.length}</small></summary>
+        ${revs.map(r => `<div class="dk-rev-row"><span>${new Date(r.at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" })}</span><small>${r.chars.length} 角色 · ${r.cards.reduce((a, [, n]) => a + n, 0)} 张</small><button class="lbtn" data-dkrev="${r.at}" title="恢复这次保存前的内容">恢复</button></div>`).join("")}
+      </details>`;
+    })()}
     <div class="dp-chars">${[0, 1, 2].map(slot).join("")}</div>
     ${order.map(t => `<div class="dp-type">${t}</div>` + byType[t].map(x => `
       <div class="dp-row"><span class="dp-name">${x.el ? eleIcon(x.el) : ""}${esc(x.name)}${owned.size && !isOwned(x.id) ? `<i class="dp-miss" title="尚未拥有（见下方缺卡清单）">缺</i>` : ""}</span><span class="dp-cost">${esc(x.cost || "—")}</span>
@@ -520,6 +565,16 @@ $("draftPanel").addEventListener("click", ev => {
   if (!src) { toast("这套样本对不上当前数据，无法载入", true); return; }
   const deck = importDeckAs(src.t || "社区参照", src.c, pairsOf(src.a));
   if (deck) { renderDraftPanel(); toast(`已载入社区参照「${deck.name}」为副本`); }
+});
+/* 历史版本恢复：当前内容会先留一份快照，操作可再撤销 */
+$("draftPanel").addEventListener("click", ev => {
+  const btn = (ev.target as HTMLElement).closest("[data-dkrev]") as HTMLElement | null;
+  if (!btn) return;
+  ev.stopPropagation();
+  const d = activeDeck();
+  if (!d) return;
+  if (restoreDeckRevision(d.id, Number(btn.dataset.dkrev))) toast("已恢复到该历史版本，可再次撤销");
+  else toast("这个历史版本已失效", true);
 });
 /* 点击牌组项切换活动牌组（点在按钮/输入框上不切换） */
 document.addEventListener("click", ev => {

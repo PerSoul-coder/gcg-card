@@ -7,6 +7,7 @@ import { showDeckDiff } from "./88-compare";
 import { renderShareCanvas, renderCardShareCanvas } from "./96-share";
 import { showQr, qrContent } from "./97-qr";
 import { activeDeck, draft, exportDecksBackup, mergeDecksBackup, renderDraftPanel } from "./80-deck";
+import { deckAnalysis } from "./82-doctor";
 import { pruneFavs } from "./45-pool";
 import { showHelp } from "./90-detail";
 import { decodeRaw, encodeRaw } from "./10-codec";
@@ -74,6 +75,26 @@ function deckMarkdown() {
     }
   }
   return L.join("\n");
+}
+/* 牌组指南：在 Markdown 牌表上补医生摘要，适合贴到群 / 论坛做复盘。
+   只写规则事实与样本读数，不写强度结论。 */
+function deckGuideMarkdown(): string {
+  if (!state.current) throw new Error("请先解析一个牌组");
+  const a = deckAnalysis(draft, "");
+  const issues = a.issues.length
+    ? a.issues.map(i => `- **[${i.level === "err" ? "错误" : i.level === "warn" ? "警告" : "建议"}]** ${i.text}`).join("\n")
+    : "- 按当前版本未发现落空或超限的构筑问题。";
+  return `${deckMarkdown()}
+
+## 牌组医生
+${issues}
+
+## 读数
+- 平均费用：${a.stats.avgDice.toFixed(2)} 骰
+- 0 费牌：${a.stats.zeroCost} 张
+- 支援 / 武器 / 圣遗物：${a.stats.support} / ${a.stats.weapons} / ${a.stats.artifacts}
+- 治疗牌 / 护盾牌：${a.stats.heals} / ${a.stats.shields}
+`;
 }
 /* 导出是给外部消费的自由形状（文本 / JSON / CSV 共用），字段随需求增删，
    因此这里不逐个建模，只保证写入的是同一份数据。 */
@@ -221,6 +242,10 @@ $("btnHelp").addEventListener("click", () => { closeMenus(); showHelp(); });
    菜单按钮与点击分发都由这张表生成：新导出形态（分享图 / 二维码）= 表里加一条，
    HTML 里的 #exportMenu 保持空壳（与页头图标钮同款「HTML 占位、JS 注入」模式）。 */
 const EXPORT_ACTIONS: Array<{ id: string; label: string; hint?: string; run: () => void }> = [
+  {
+    id: "guide", label: "牌组指南 · Markdown", hint: "牌表 + 医生摘要 + 确定性读数，适合复盘",
+    run: () => { copyText(deckGuideMarkdown()).then(() => toast("牌组指南已复制"), () => toast("复制失败", true)); },
+  },
   {
     id: "text", label: "文本牌表 · 复制",
     run: () => { copyText(deckText()).then(() => toast("文本牌表已复制"), () => toast("复制失败", true)); },

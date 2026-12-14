@@ -1678,6 +1678,12 @@ html[data-theme="light"] .noart[data-kind="enemy"] { --shell-c: #7a3fa0; --shell
 .kb-ledger-all { margin-top: 6px; }
 .kb-ledger-all > summary { cursor: pointer; color: var(--gold-dim); font-size: var(--fs-12); padding: 6px 2px; }
 .kb-ledger-all > summary:hover { color: var(--gold); }
+.dk-revs { margin: 4px 0 8px; border: 1px dashed var(--line); border-radius: 8px; padding: 5px 10px; }
+.dk-revs > summary { cursor: pointer; color: var(--gold-dim); font-size: var(--fs-12); }
+.dk-revs > summary small { color: var(--dim); margin-left: 5px; }
+.dk-rev-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line-soft); font-size: var(--fs-12); color: var(--text-3); }
+.dk-rev-row small { flex: 1; color: var(--dim); font-size: var(--fs-11); }
+.dk-rev-row .lbtn { padding: 3px 8px; }
 .kb-impact { display: grid; gap: 6px; }
 .kb-impact-item { border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; background: rgba(255,255,255,.02); }
 .kb-impact-item > summary { cursor: pointer; display: flex; align-items: baseline; gap: 8px; }
