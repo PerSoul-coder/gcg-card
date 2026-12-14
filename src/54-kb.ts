@@ -387,9 +387,15 @@ function missingLedger(): LedgerRow[] {
   if (!owned.size) return [];
   const map = new Map<number, LedgerRow>();
   for (const d of decks) {
-    const ana = deckAnalysis({ chars: [...d.chars], cards: new Map(d.cards) } as Draft, "");
+    let ana;
+    try {
+      ana = deckAnalysis({ chars: [...d.chars], cards: new Map(d.cards) } as Draft, "");
+    } catch (e) {
+      /* 备份恢复等路径可能带来畸形牌组：跳过这一套，不让收藏页整块崩掉 */
+      continue;
+    }
     for (const m of ana.missing) {
-      const cur = map.get(m.id) || { id: m.id, name: m.name, kind: m.kind || "其他", text: m.text || "", total: 0, deckNames: [] };
+      const cur: LedgerRow = map.get(m.id) || { id: m.id, name: m.name, kind: m.kind || "其他", text: m.text || "", total: 0, deckNames: [] };
       cur.total += m.count;
       if (!cur.deckNames.includes(d.name)) cur.deckNames.push(d.name);
       map.set(m.id, cur);
@@ -400,7 +406,8 @@ function missingLedger(): LedgerRow[] {
 
 function ledgerHtml(): string {
   const rows = missingLedger();
-  const head = `<div class="sk-sec">缺卡总账 <small>${decks.length} 套牌 · ${rows.length} 种缺卡</small></div>`;
+  const deckCount = decks.filter(d => d.chars.length || d.cards.length).length;
+  const head = `<div class="sk-sec">缺卡总账 <small>${deckCount} 套牌 · ${rows.length} 种缺卡</small></div>`;
   if (!owned.size) {
     return `${head}<div class="dnote">先在上方或卡牌详情里标记「拥有」，这里会跨全部牌组合并还缺哪些牌、各缺几套——不用逐套打开医生。</div>`;
   }
