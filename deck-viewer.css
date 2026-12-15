@@ -1488,6 +1488,19 @@ html[data-theme="light"] .noart[data-kind="enemy"] { --shell-c: #7a3fa0; --shell
 .kb-seg button.on { background: var(--gold-20); color: var(--gold); }
 .kb-seg.win button.on { background: rgba(125,196,131,.18); color: var(--ok); }
 .kb-matchform .dnote { margin: 0; }
+.kb-mfilter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0 2px; }
+.kb-mfilter .kb-input { flex: 0 1 220px; }
+.kb-mfilter small { color: var(--dim); font-size: var(--fs-11); margin-left: auto; }
+.kb-mfseg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.kb-mfseg button { border: 0; border-left: 1px solid var(--line); background: var(--bg2); color: var(--dim); padding: 5px 9px; font-size: var(--fs-11); cursor: pointer; }
+.kb-mfseg button:first-child { border-left: 0; }
+.kb-mfseg button.on { background: var(--gold-20); color: var(--gold); }
+.kb-mechs { display: grid; gap: 7px; }
+.kb-mech { border: 1px solid var(--line); border-radius: 9px; padding: 7px 11px; background: rgba(255,255,255,.02); }
+.kb-mech > summary { cursor: pointer; display: flex; align-items: baseline; gap: 8px; }
+.kb-mech > summary b { color: var(--gold-dim); font-size: var(--fs-13); font-weight: normal; }
+.kb-mech > summary small { color: var(--dim); font-size: var(--fs-11); }
+.kb-mech .blchips { margin-top: 8px; }
 .kb-winrow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0 4px; }
 .kb-wincell { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 10px 12px; background: var(--panel); text-align: center; }
 .kb-wincell b { display: block; color: var(--gold); font-size: var(--fs-24); font-variant-numeric: tabular-nums; }
@@ -1684,6 +1697,23 @@ html[data-theme="light"] .noart[data-kind="enemy"] { --shell-c: #7a3fa0; --shell
 .dk-rev-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line-soft); font-size: var(--fs-12); color: var(--text-3); }
 .dk-rev-row small { flex: 1; color: var(--dim); font-size: var(--fs-11); }
 .dk-rev-row .lbtn { padding: 3px 8px; }
+/* 牌组总览：多套牌的可比较卡片 */
+.kb-minelist { display: grid; gap: 10px; }
+.kb-minedeck { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 11px 13px; background: var(--panel); }
+.kb-minedeck.active { border-color: var(--gold-45); box-shadow: inset 3px 0 0 var(--gold); }
+.kb-mine-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.kb-mine-top > b { color: var(--gold); font-size: var(--fs-14); font-weight: normal; letter-spacing: .5px; }
+.kb-mine-now { border: 1px solid var(--gold-55); border-radius: 9px; padding: 0 7px; color: var(--gold); font-size: var(--fs-11); }
+.kb-mine-chars { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.kb-mine-chars small { color: var(--dim); font-size: var(--fs-11); margin-left: 4px; }
+.kb-mine-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 7px; color: var(--dim); font-size: var(--fs-12); }
+.kb-mine-stats .warn { color: var(--warn); }
+.kb-mine-acts { display: flex; gap: 7px; margin-top: 9px; }
+.kb-mine-acts .lbtn { padding: 4px 11px; }
+@media (max-width: 700px) {
+  .kb-mine-chars { margin-left: 0; width: 100%; }
+  .kb-mine-stats { gap: 4px 10px; }
+}
 .kb-impact { display: grid; gap: 6px; }
 .kb-impact-item { border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; background: rgba(255,255,255,.02); }
 .kb-impact-item > summary { cursor: pointer; display: flex; align-items: baseline; gap: 8px; }

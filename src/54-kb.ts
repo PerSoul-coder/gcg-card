@@ -20,7 +20,7 @@ import { pool } from "./45-pool";
 import { toggleFav } from "./45-pool";
 import { browseTile } from "./85-views";
 import { overlayClose, showDetail, showDetailAt } from "./90-detail";
-import { activeDeckId, decks, draftAdd, importDeckAs } from "./80-deck";
+import { activeDeckId, decks, draftAdd, importDeckAs, openDraftPanel, setActiveDeckById } from "./80-deck";
 import { addOwned, clearOwned, isOwned, owned } from "./data/ownership";
 import { deckAnalysis } from "./82-doctor";
 import { versionImpact } from "./83-version-impact";
@@ -28,25 +28,28 @@ import { addMatch, clearMatches, fmtMatchTime, matchStats, matches, removeMatch 
 import type { WinSplit } from "./data/matches";
 import {
   HOT_STATUS_ZH, NEWS_KIND_ZH, deckCodeOf, deckDay, decksUsing, fmtNewsDate, hotModes, hotStatus,
-  kqmDecks, kqmMeta, newsItems, pairsOf, popularityOf, squareDecks, squareMeta, triosTop,
+  kqmDecks, kqmMeta, nearestDecks, newsItems, pairsOf, popularityOf, squareDecks, squareMeta, triosTop,
 } from "./data/community";
 import { dsCardBacks, dsCardBoxes, dsLatestVersion, dsLevelRewards, dsRules } from "./07-dataset";
 import { FIELD_ZH, historyOf, historyVersions, versionDigest } from "./data/history";
 import { betaAdded, betaChanged, betaEnabled, betaVersion, setBetaEnabled } from "./data/beta";
 import { costText } from "./30-deps";
 import { linkify } from "./40-concepts";
+import { MECHS, mechMaskOf } from "./44-mechs";
 import { ELE_ZH, ICON_X, imgIcon } from "./core/resources";
 import type { CostEntry, Draft, GcgRecord, KqmDeck, NewsItem, PoolEntry, SquareDeck } from "./types";
 
 /* ---------- 分区与状态 ---------- */
 const KB_SECTIONS: Array<{ id: string; label: string; hint: string }> = [
   { id: "ver", label: "版本动态", hint: "每个版本新增 / 调整了哪些牌" },
+  { id: "mech", label: "机制图谱", hint: "按效果文本归类的机制与相关卡牌" },
   { id: "rules", label: "规则手册", hint: "官方规则原文，按章节" },
   { id: "decks", label: "社区牌组", hint: "官方卡牌广场样本与经典参考牌组" },
   { id: "meta", label: "环境情报", hint: "热斗模式档期与规则、版本与赛事公告" },
   { id: "coll", label: "收藏进度", hint: "我的拥有进度、卡背 / 牌盒 / 等级奖励" },
   { id: "enemy", label: "魔物牌", hint: "酒馆挑战 / 邀约对局的对手" },
   { id: "match", label: "对局记录", hint: "自己的战绩：先后手、对手角色" },
+  { id: "mine", label: "牌组总览", hint: "我的全部牌组：医生、缺卡、战绩、最近参照" },
   { id: "beta", label: "beta 前瞻", hint: "测试服数据（默认关闭）" },
 ];
 const kbState: {
@@ -54,11 +57,13 @@ const kbState: {
   deckSort: "rec" | "like" | "new"; deckQ: string; openDeck: number;
   metaKind: "" | NewsItem["kind"]; rulesQ: string; rulesCh: number;
   enemyEl: string; enemyQ: string; matchDeckId: number | null; matchOpp: number[]; more: number;
+  matchFilterDeck: number | null; matchFilterWin: "" | "win" | "lose"; matchFilterFirst: "" | "first" | "second";
 } = {
   sec: "ver", ver: "", card: null, trio: null, src: "square",
   deckSort: "rec", deckQ: "", openDeck: -1,
   metaKind: "", rulesQ: "", rulesCh: 0,
   enemyEl: "", enemyQ: "", matchDeckId: null, matchOpp: [], more: 0,
+  matchFilterDeck: null, matchFilterWin: "", matchFilterFirst: "",
 };
 const CHUNK = 24;   /* 列表分块：每次多显示这么多行 */
 const secOf = (id: string) => KB_SECTIONS.find(s => s.id === id) || KB_SECTIONS[0];
@@ -200,6 +205,25 @@ function verResultsHtml(): string {
     ${added.length ? `<div class="sk-sec">本版本新增 <small>${added.length}</small></div><div class="card-grid">${added.slice(0, 40).map(x => browseTile(x, false)).join("")}</div>` : `<div class="dnote">这个版本没有新增可构筑的牌。</div>`}
     ${shown.length ? `<div class="sk-sec">本版本调整 <small>${rows.length}</small></div><div class="kb-chlist">${shown.join("")}</div>` : ""}
     ${rows.length > shown.length ? `<button class="kb-more" data-kbmore="1">再显示 ${Math.min(CHUNK, rows.length - shown.length)} 条（还有 ${rows.length - shown.length} 条）</button>` : ""}`;
+}
+/* ============================================================
+   机制图谱
+   ============================================================ */
+function mechResultsHtml(): string {
+  const groups = MECHS.map((m, i) => {
+    const list = pool.filter(x => (mechMaskOf(x.id) & (1 << i)) !== 0);
+    return { m, list };
+  }).filter(g => g.list.length).sort((a, b) => b.list.length - a.list.length);
+  if (!groups.length) return `<div class="empty-hint slim">当前数据没有可归类的机制</div>`;
+  const rows = groups.map(({ m, list }) => {
+    const top = list.slice(0, 12);
+    return `<details class="kb-mech"${list.length <= 12 ? " open" : ""}>
+      <summary><b>${esc(m.label)}</b><small>${list.length} 张</small></summary>
+      <div class="blchips">${top.map(x => `<button class="blchip" data-goto="${x.id}">${esc(x.name)}</button>`).join("")}
+        ${list.length > top.length ? `<span class="blmore">…等 ${list.length} 张，可在卡库用「机制 → ${esc(m.label)}」筛选</span>` : ""}</div>
+    </details>`;
+  }).join("");
+  return `<div class="kb-statline"><span><b>${groups.length}</b> 类机制</span><span>按效果文本的 curated 正则归类；角色牌不参与机制维度</span></div><div class="kb-mechs">${rows}</div>`;
 }
 function verCtlHtml(): string {
   const vers = historyVersions();
@@ -534,8 +558,22 @@ function matchExtHtml(): string {
     </div>`;
 }
 function matchResultsHtml(): string {
-  const st = matchStats();
-  if (!st.n) return `<div class="empty-hint slim">还没有对局记录。<br><small>打完一局花十秒记下来，积累十几局之后这里的数字才有参考价值。</small></div>${matchExtHtml()}`;
+  if (!matches.length) return `<div class="empty-hint slim">还没有对局记录。<br><small>打完一局花十秒记下来，积累十几局之后这里的数字才有参考价值。</small></div>${matchExtHtml()}`;
+  const filtered = matches.filter(m =>
+    (kbState.matchFilterDeck == null || m.deckId === kbState.matchFilterDeck)
+    && (!kbState.matchFilterWin || (kbState.matchFilterWin === "win" ? m.win : !m.win))
+    && (!kbState.matchFilterFirst || (kbState.matchFilterFirst === "first" ? m.first : !m.first)));
+  const st = matchStats(filtered);
+  const filterBar = `<div class="kb-mfilter">
+    <select class="kb-input" data-kbmfdeck title="按我的牌组筛选">
+      <option value="">全部牌组</option>
+      ${decks.map(d => `<option value="${d.id}"${kbState.matchFilterDeck === d.id ? " selected" : ""}>${esc(d.name)}</option>`).join("")}
+    </select>
+    <span class="kb-mfseg">${(["", "win", "lose"] as const).map(k => `<button class="${kbState.matchFilterWin === k ? "on" : ""}" data-kbmfwin="${k}">${k === "" ? "全部" : k === "win" ? "胜" : "负"}</button>`).join("")}</span>
+    <span class="kb-mfseg">${(["", "first", "second"] as const).map(k => `<button class="${kbState.matchFilterFirst === k ? "on" : ""}" data-kbmffirst="${k}">${k === "" ? "先后手" : k === "first" ? "先手" : "后手"}</button>`).join("")}</span>
+    <small>${filtered.length} / ${matches.length} 局</small>
+  </div>`;
+  if (!filtered.length) return `${filterBar}<div class="empty-hint slim">没有符合筛选的对局。</div>${matchExtHtml()}`;
   const table = (title: string, rows: Array<{ name: string; n: number; wins: number }>) => !rows.length ? "" :
     `<div class="kb-mtable"><div class="sk-sec">${title}</div>${rows.slice(0, 10).map(r => {
       const rate = Math.round(r.wins / r.n * 1000) / 10;
@@ -545,18 +583,51 @@ function matchResultsHtml(): string {
     name: decks.find(d => d.id === x.deckId)?.name || "临时导入 / 已删除牌组",
     n: x.n, wins: x.wins,
   }));
-  return `<div class="kb-winrow">${winCell(st)}${winCell(st.first)}${winCell(st.second)}</div>
+  return `${filterBar}<div class="kb-winrow">${winCell(st)}${winCell(st.first)}${winCell(st.second)}</div>
     <div class="kb-note-line">总战绩 / 先手 / 后手。样本量小于 10 局时胜率波动很大，别当结论用。</div>
     <div class="kb-mtwocol">${table("按我的牌组", deckRows)}${table("按对手角色", st.vsChar)}${table("按我方角色", st.withChar)}</div>
     <div class="sk-sec">对局列表 <small>${st.n}</small></div>
-    <div class="kb-mlist">${matches.slice(0, 50 + kbState.more).map(m => `<div class="kb-mrec${m.win ? " win" : " lose"}">
+    <div class="kb-mlist">${filtered.slice(0, 50 + kbState.more).map(m => `<div class="kb-mrec${m.win ? " win" : " lose"}">
         <span class="kb-mrl">${m.win ? "胜" : "负"}</span>
         <span class="kb-mrav">${avatars(m.chars)}<i>vs</i>${m.opp.length ? avatars(m.opp) : "<em>对手未记</em>"}</span>
         <span class="kb-mrmeta"><small>${fmtMatchTime(m.at)} · ${m.first ? "先手" : "后手"}${m.deckId != null && decks.find(d => d.id === m.deckId) ? " · " + esc((decks.find(d => d.id === m.deckId) as { name: string }).name) : ""}</small>${m.note ? `<span>${esc(m.note)}</span>` : ""}</span>
         <button class="dp-rm" data-kbmdel="${m.at}" title="删除这条记录">${ICON_X}</button></div>`).join("")}</div>
-    ${matches.length > 50 + kbState.more ? `<button class="kb-more" data-kbmore="1">再显示更多</button>` : ""}
+    ${filtered.length > 50 + kbState.more ? `<button class="kb-more" data-kbmore="1">再显示更多</button>` : ""}
     <button class="lbtn kb-danger" data-kbmclear="1" title="删除全部对局记录（不可恢复）">清空对局记录</button>
     ${matchExtHtml()}`;
+}
+
+/* ============================================================
+   牌组总览
+   ============================================================ */
+function mineResultsHtml(): string {
+  if (!decks.length) return `<div class="empty-hint slim">还没有牌组。去「卡库浏览」加几张牌，或在牌组工具里新建。</div>`;
+  const rows = decks.map(d => {
+    let ana: ReturnType<typeof deckAnalysis> | null = null;
+    try { ana = deckAnalysis({ chars: [...d.chars], cards: new Map(d.cards) } as Draft, ""); } catch (e) {}
+    const total = d.cards.reduce((a, [, n]) => a + n, 0);
+    const ms = matchStats(matches.filter(m => m.deckId === d.id));
+    const near = nearestDecks(d.chars, d.cards.map(([id]) => id), 1)[0];
+    const issues = ana ? ana.issues.filter(i => i.level !== "info").length : 0;
+    const errs = ana ? ana.issues.filter(i => i.level === "err").length : 0;
+    const missing = ana && owned.size ? ana.missing.length : 0;
+    return `<div class="kb-minedeck${activeDeckId === d.id ? " active" : ""}">
+      <div class="kb-mine-top"><b>${esc(d.name)}</b>${activeDeckId === d.id ? `<span class="kb-mine-now">当前</span>` : ""}
+        <span class="kb-mine-chars">${avatars(d.chars)}<small>${d.chars.length} 角色 · ${total} 张</small></span></div>
+      <div class="kb-mine-stats">
+        <span class="${errs ? "warn" : ""}">医生：${ana ? (errs ? `错误 ${errs} · ` : "") + (issues ? `提示 ${issues}` : "无问题") : "无法分析"}</span>
+        <span>${owned.size ? `缺卡 ${missing} 种` : "未标记拥有"}</span>
+        <span>${ms.n ? `战绩 ${ms.wins}/${ms.n}` : "暂无对局"}</span>
+        ${near ? `<span title="社区参照：角色 40% + 行动牌 60% 重合度">参照 ${esc(near.deck.t || "样本")} ${Math.round(near.score * 100)}%</span>` : ""}
+      </div>
+      <div class="kb-mine-acts">
+        <button class="lbtn primary" data-mineopen="${d.id}">打开卡面</button>
+        <button class="lbtn" data-minedit="${d.id}">编辑牌组</button>
+      </div>
+    </div>`;
+  }).join("");
+  return `<div class="kb-statline"><span><b>${decks.length}</b> 套牌组</span><span>医生问题 / 缺卡 / 战绩 / 社区参照集中在这里，打开后再进入具体牌组</span></div>
+    <div class="kb-minelist">${rows}</div>`;
 }
 
 /* ============================================================
@@ -579,12 +650,14 @@ function betaResultsHtml(): string {
 function resultsHtml(): string {
   switch (kbState.sec) {
     case "ver": return verResultsHtml();
+    case "mech": return mechResultsHtml();
     case "rules": return rulesResultsHtml();
     case "decks": return decksResultsHtml();
     case "meta": return metaResultsHtml();
     case "coll": return collResultsHtml();
     case "enemy": return enemyResultsHtml();
     case "match": return matchResultsHtml();
+    case "mine": return mineResultsHtml();
     case "beta": return betaResultsHtml();
     default: return "";
   }
@@ -664,6 +737,26 @@ $("view-kb").addEventListener("submit", ev => {
   ev.preventDefault();
   submitMatchForm();
 });
+/* 对局筛选：只重绘结果区，不重建表单（否则输入框失焦） */
+$("view-kb").addEventListener("change", ev => {
+  const sel = (ev.target as HTMLElement).closest("[data-kbmfdeck]") as HTMLSelectElement | null;
+  if (!sel) return;
+  kbState.matchFilterDeck = sel.value ? Number(sel.value) : null;
+  kbState.more = 0;
+  renderKbResults();
+});
+$("view-kb").addEventListener("click", ev => {
+  const win = (ev.target as HTMLElement).closest("[data-kbmfwin]") as HTMLElement | null;
+  if (win) {
+    kbState.matchFilterWin = (win.dataset.kbmfwin || "") as typeof kbState.matchFilterWin;
+    kbState.more = 0; renderKbResults(); return;
+  }
+  const first = (ev.target as HTMLElement).closest("[data-kbmffirst]") as HTMLElement | null;
+  if (first) {
+    kbState.matchFilterFirst = (first.dataset.kbmffirst || "") as typeof kbState.matchFilterFirst;
+    kbState.more = 0; renderKbResults(); return;
+  }
+});
 /* 载入 / 复制按「当前筛选后的序号」找牌组：与列表渲染用的是同一份排序结果 */
 function currentDeckList(): Array<{ c: number[]; a: number[]; name: string }> {
   if (kbState.src === "kqm") return kqmDecks().filter(d => kbState.card == null || d.c.includes(kbState.card) || pairsOf(d.a).some(p => p[0] === kbState.card))
@@ -733,6 +826,18 @@ $("view-kb").addEventListener("click", ev => {
   if (oldBtn) { showDetailAt(Number(oldBtn.dataset.kbold), undefined, oldBtn.dataset.kbv || ""); return; }
   const betaBtn = hit("[data-kbbeta]");
   if (betaBtn) { setBetaEnabled(!betaEnabled()); renderKbResults(); return; }
+  const mineOpen = hit("[data-mineopen]");
+  if (mineOpen) {
+    setActiveDeckById(Number(mineOpen.dataset.mineopen));
+    switchView("grid");
+    return;
+  }
+  const mineEdit = hit("[data-minedit]");
+  if (mineEdit) {
+    setActiveDeckById(Number(mineEdit.dataset.minedit));
+    openDraftPanel();
+    return;
+  }
   const ownClr = hit("[data-kbownclear]");
   if (ownClr) { clearOwned(); toast("已清空拥有标记"); renderKbResults(); return; }
   const ownOne = hit("[data-kbown]");

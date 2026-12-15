@@ -213,8 +213,8 @@ return (async () => {
     "「看牌组」：弹层关闭、切到资料库并带上卡牌筛选");
   kbState.card = null; kbState.trio = null;
 
-  /* ===== 12. 资料库：八个分区都能渲染，深链可解析 ===== */
-  assert(KB_SECTIONS.length === 8, "资料库八个分区");
+  /* ===== 12. 资料库：十个分区都能渲染，深链可解析 ===== */
+  assert(KB_SECTIONS.length === 10 && KB_SECTIONS.some(s => s.id === "mine") && KB_SECTIONS.some(s => s.id === "mech"), "资料库十个分区（含牌组总览 / 机制图谱）");
   const kbHtml = sec => {
     kbState.sec = sec; kbState.more = 0; kbState.openDeck = -1;
     renderKbView();
