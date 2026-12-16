@@ -16,14 +16,14 @@ return (async () => {
 
   /* ===== 1. 数据集 v2 集合 ===== */
   assert(DATASET && DATASET.v === 2, "数据集 schema v2");
-  assert(dsLatestVersion() === "v7.2.0", "最新正式版本 v7.2.0：" + dsLatestVersion());
-  assert(dsHistory() && dsHistory().versions.length === 36, "历史 36 版本");
-  assert(dsBeta() && dsBeta().version === "v7.2.54-beta", "beta 版本 v7.2.54-beta");
-  assert(dsBeta().added.length === 19 && dsBeta().changed.length === 23, "beta 新增 19 / 改动 23");
+  assert(dsLatestVersion() === "v7.3.0", "最新正式版本 v7.3.0：" + dsLatestVersion());
+  assert(dsHistory() && dsHistory().versions.length === 37, "历史 37 版本");
+  assert(dsBeta() && dsBeta().version === "v7.3.50-beta", "beta 版本 v7.3.50-beta");
+  assert(dsBeta().added.length === 24 && dsBeta().changed.length === 20, "beta 新增 24 / 改动 20");
   assert(dsRules().length === 11, "规则章节 11");
   assert(!("keywords" in DATASET), "关键词集合已删除（tcgkeywords 已并入术语表）");
   assert(dsCardBacks().length === 40 && dsCardBoxes().length === 7 && dsLevelRewards().length === 10, "卡背/牌盒/等级奖励集合");
-  assert(dsSquare() && dsSquare().decks.length === 937, "社区牌组快照 937 套");
+  assert(dsSquare() && dsSquare().decks.length === 936, "社区牌组快照 936 套");
   assert(dsKqm() && dsKqm().decks.length === 14, "KQM 经典牌组 14 套");
   assert(dsNews() && dsNews().items.length >= 70, "环境情报快照条目");
 
@@ -33,6 +33,11 @@ return (async () => {
   assert(ganyu.obtain && ganyu.obtain.length && ganyu.obtain[0].includes("猫尾酒馆"), "甘雨获取方式回填");
   assert(ganyu.obtainKind === "角色邀约", "获取方式归一类别：" + ganyu.obtainKind);
   assert(ganyu.aliases.nick && ganyu.aliases.nick.includes("椰羊"), "甘雨社区别名");
+  /* v7.3.0 新角色 / 新卡入库（防止下次数据同步只更新版本号却漏记录） */
+  assert(recordOfId(1614) && recordOfId(1614).name === "莉奈娅" && recordOfId(1614).version === "v7.3.0",
+    "v7.3 新角色入库：莉奈娅");
+  assert(recordOfId(332067) && recordOfId(332067).name === "奔月" && recordOfId(332067).share != null,
+    "v7.3 新可构筑卡入库：奔月");
   const ganyuSkill = skillOf("skill:char:1101:11012");
   assert(ganyuSkill && ganyuSkill.icon === "Skill_S_Ganyu_01", "技能图标资源名");
   assert(ganyuSkill.damage && ganyuSkill.damage.values.includes(1) && ganyuSkill.damage.element === "CRYO", "技能基础伤害/元素");
@@ -76,9 +81,9 @@ return (async () => {
   assert(oldGanyu && oldGanyu.stats.hp === 10, "v5.4 甘雨生命 10");
   const newGanyu = recordAt(ganyu, "v5.5.0");
   assert(newGanyu && newGanyu.stats.hp === 12, "v5.5 甘雨生命 12（变更当版本生效）");
-  const lateCard = cardRecords().find(r => r.version === "v7.2.0" && r.share != null);
-  assert(lateCard && !availableAt(lateCard, "v7.1.0") && availableAt(lateCard, "v7.2.0"), "v7.2 新卡的存在性判定");
-  const dig = versionDigest("v7.2.0");
+  const lateCard = cardRecords().find(r => r.version === "v7.3.0" && r.share != null);
+  assert(lateCard && !availableAt(lateCard, "v7.2.0") && availableAt(lateCard, "v7.3.0"), "v7.3 新卡的存在性判定");
+  const dig = versionDigest("v7.3.0");
   assert(dig.added.length > 0 && Array.isArray(dig.changed), "本版本动态：新增/改动清单");
 
   /* ===== 5. beta 开关 ===== */

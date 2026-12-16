@@ -36,7 +36,7 @@ interface SquareUse {
   trios: Map<string, { c: number[]; n: number }>;
 }
 let useMemo: SquareUse | null = null;
-/* 出现统计按快照对象记忆：数据刷新后引用变化自动失效；937 套 × 20 项一次算完不到 1ms。 */
+/* 出现统计按快照对象记忆：数据刷新后引用变化自动失效；936 套 × 20 项一次算完不到 1ms。 */
 function use(): SquareUse {
   const s = dsSquare();
   if (useMemo && useMemo.for === s) return useMemo;

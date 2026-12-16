@@ -1,35 +1,35 @@
 {
   "v": 2,
-  "builtAt": "2026-12-13T15:07:26.218Z",
-  "latestVersion": "v7.2.0",
-  "betaVersion": "v7.2.54-beta",
+  "builtAt": "2026-12-16T15:12:01.673Z",
+  "latestVersion": "v7.3.0",
+  "betaVersion": "v7.3.50-beta",
   "stats": {
-    "total": 3479,
-    "chars": 156,
-    "cards": 1376,
-    "skills": 1210,
-    "skillChar": 1187,
+    "total": 3502,
+    "chars": 157,
+    "cards": 1394,
+    "skills": 1214,
+    "skillChar": 1191,
     "skillCard": 23,
     "terms": 601,
-    "linkable": 3299,
-    "withFace": 1520,
+    "linkable": 3322,
+    "withFace": 1541,
     "shadow": 17,
     "mirror": 49,
     "test": 0,
-    "refs": 10205,
-    "conceptNames": 2623,
-    "conceptEntries": 2637,
-    "historyVersions": 36,
+    "refs": 10302,
+    "conceptNames": 2644,
+    "conceptEntries": 2658,
+    "historyVersions": 37,
     "rules": 11,
     "cardBacks": 40,
     "cardBoxes": 7,
     "levelRewards": 10,
-    "obtain": 581,
-    "targets": 390,
+    "obtain": 586,
+    "targets": 393,
     "enemies": 136,
     "variants": 451,
-    "squareDecks": 937,
-    "news": 78
+    "squareDecks": 936,
+    "news": 94
   },
   "sources": [
     {
@@ -58,14 +58,14 @@
       "name": "HoYoWiki 观测枢",
       "url": "https://wiki.hoyolab.com/genshin/",
       "license": "内容版权归 HoYoverse",
-      "note": "构建期快照（2026-12-12）：获取方式 / 官方牌面变体 / 头像，图片由官方托管、仅展示"
+      "note": "构建期快照（2026-12-16）：获取方式 / 官方牌面变体 / 头像，图片由官方托管、仅展示"
     },
     {
       "id": "cardsquare",
       "name": "原神「卡牌广场」",
       "url": "https://act.mihoyo.com/",
       "license": "牌组由玩家分享（UGC）",
-      "note": "构建期快照（2026-12-12）：937 套结构化牌组，只反映出现频率，不含胜率"
+      "note": "构建期快照（2026-12-16）：936 套结构化牌组，只反映出现频率，不含胜率"
     },
     {
       "id": "kqm",
@@ -79,7 +79,7 @@
       "name": "米游社",
       "url": "https://www.miyoushe.com/",
       "license": "帖子版权归原作者与 HoYoverse",
-      "note": "构建期快照（2026-12-12）：只存标题 / 摘要 / 链接，正文外链原帖"
+      "note": "构建期快照（2026-12-16）：只存标题 / 摘要 / 链接，正文外链原帖"
     }
   ]
 }

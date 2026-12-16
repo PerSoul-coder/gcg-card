@@ -750,7 +750,7 @@ function browseTile(x, inGroup) {
     <div class="tname">${esc(x.name)}${warn}${old}</div>
     <div class="tmeta">${meta}${x.ver ? " · " + esc(x.ver) : ""}${pop}</div></div>`;
 }
-/* 样本热度角标：出现率 ≥ 8% 才出（低于这个数在 937 套样本里没有区分度） */
+/* 样本热度角标：出现率 ≥ 8% 才出（低于这个数在 936 套样本里没有区分度） */
 function popBadgeHtml(id: number): string {
   const p = popularityOf(id);
   if (!p || p.pct < 8) return "";
