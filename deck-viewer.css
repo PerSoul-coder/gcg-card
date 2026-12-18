@@ -705,15 +705,15 @@ th.sortable:hover { color: var(--gold); }
 #draftPanel.show { display: block; }
 /* 对比栏常驻时把牌组面板抬到它上方：桌面端同样适用（平板宽度下两栏会重叠） */
 body.cmp-on #draftPanel { bottom: 136px; }
-.dp-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-.dp-head b { color: var(--gold); letter-spacing: 2px; font-size: var(--fs-14); }
-.dp-acts { display: flex; gap: 8px; }
+.dp-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+.dp-head b { color: var(--gold); letter-spacing: 2px; font-size: var(--fs-14); white-space: nowrap; }
+.dp-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .dp-acts button { padding: 5px 12px; font-size: var(--fs-12); }
 .dp-chars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 8px; }
-.dslot { position: relative; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg2); text-align: center; }
-.dslot img { width: 100%; height: auto; display: block; }
-.dslot b { display: block; font-size: var(--fs-12); padding: 5px 4px; color: var(--text); }
-.dslot.empty { aspect-ratio: 420/720; display: flex; align-items: center; justify-content: center; color: var(--faint); font-size: var(--fs-12); border-style: dashed; }
+.dslot { position: relative; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg2); text-align: center; display: flex; flex-direction: column; }
+.dslot img { width: 100%; height: 82px; object-fit: cover; object-position: center 22%; display: block; }
+.dslot b { flex: 1; display: flex; align-items: center; justify-content: center; gap: 3px; font-size: var(--fs-12); padding: 5px 4px; color: var(--text); min-height: 28px; }
+.dslot.empty { min-height: 110px; align-items: center; justify-content: center; color: var(--faint); font-size: var(--fs-12); border-style: dashed; }
 .dslot button[data-rmc] { position: absolute; top: 6px; right: 6px; padding: 3px 9px; font-size: var(--fs-12); border-radius: 10px; background: rgba(10,12,16,.8); color: var(--err); }
 .dp-type { color: var(--gold-dim); font-size: var(--fs-12); letter-spacing: 2px; margin: 12px 0 6px; }
 .dp-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-bottom: 1px solid var(--line-soft); font-size: var(--fs-13); }
@@ -1677,6 +1677,30 @@ html[data-theme="light"] .noart[data-kind="enemy"] { --shell-c: #7a3fa0; --shell
 .ana-sim-go { flex: none; padding: 2px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg2); color: var(--text-3); font-size: var(--fs-11); cursor: pointer; }
 .ana-sim-go:hover { color: var(--gold); border-color: var(--gold-dim); }
 
+/* ===== 牌组医生 · 规则感知换牌建议 ===== */
+.ana-sug { margin: 8px 0 4px; border: 1px solid var(--line); border-left: 3px solid var(--gold-dim); border-radius: 8px; background: rgba(255,255,255,.015); }
+.ana-sug > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 7px 10px; color: var(--text-2); font-size: var(--fs-12); }
+.ana-sug > summary::-webkit-details-marker { display: none; }
+.ana-sug > summary::before { content: "▸"; color: var(--gold-dim); width: 1em; }
+.ana-sug[open] > summary::before { content: "▾"; }
+.ana-sug > summary small { color: var(--dim); font-size: var(--fs-11); }
+.sug-target { padding: 6px 10px 8px; border-top: 1px solid var(--line-soft); }
+.sug-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 3px; font-size: var(--fs-12); }
+.sug-head b { color: var(--amber); font-weight: normal; }
+.sug-head small { color: var(--dim); font-size: var(--fs-11); }
+.sug-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 4px 0; border-top: 1px dashed var(--line-soft); }
+.sug-row:first-of-type { border-top: 0; }
+.sug-name { border: 0; background: none; padding: 2px 0; color: var(--text-2); font: inherit; font-size: var(--fs-12); text-align: left; cursor: pointer; }
+.sug-name:hover { color: var(--gold); }
+.sug-meta { flex: none; color: var(--dim); font-size: var(--fs-11); white-space: nowrap; }
+.sug-why { flex: 1; min-width: 110px; color: var(--faint); font-size: var(--fs-11); }
+.sug-swap { flex: none; padding: 2px 9px; font-size: var(--fs-11); }
+@media (max-width: 520px) {
+  .sug-row { gap: 3px 8px; }
+  .sug-why { flex-basis: 100%; order: 3; }
+  .sug-swap { margin-left: auto; }
+}
+
 /* ===== 收藏进度 · 缺卡总账 ===== */
 .kb-ledger { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: rgba(255,255,255,.02); }
 .kb-ledger-row { display: flex; align-items: center; gap: 8px; padding: 7px 11px; border-top: 1px solid var(--line-soft); }
@@ -1728,4 +1752,21 @@ html[data-theme="light"] .noart[data-kind="enemy"] { --shell-c: #7a3fa0; --shell
   .kb-ledger-name { flex: 1 1 calc(100% - 76px); }
   .kb-ledger-meta { flex: 1 1 100%; text-align: left; }
   .kb-ledger-own { margin-left: auto; }
+}
+
+/* ===== 我的视图管理（overlay kind=views） ===== */
+.sv-view { max-width: 760px; }
+.sv-list { display: grid; gap: 6px; margin-top: 10px; }
+.sv-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 9px; border: 1px solid var(--line); border-radius: 9px; background: rgba(255,255,255,.02); }
+.sv-name { flex: 1 1 160px; min-width: 0; padding: 4px 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg2); color: var(--text); font: inherit; font-size: var(--fs-13); }
+.sv-name:focus { border-color: var(--gold-dim); outline: none; }
+.sv-row > small { flex: 1 1 180px; min-width: 0; color: var(--dim); font-size: var(--fs-11); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sv-acts { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-left: auto; }
+.sv-acts .lbtn { padding: 3px 9px; font-size: var(--fs-11); }
+.sv-del { color: var(--dim); }
+.sv-del:hover { color: var(--err); border-color: var(--err); }
+.sv-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+@media (max-width: 520px) {
+  .sv-row > small { flex-basis: 100%; order: 2; }
+  .sv-acts { flex-basis: 100%; order: 3; }
 }

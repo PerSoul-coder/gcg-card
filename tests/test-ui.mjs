@@ -98,8 +98,8 @@ assert(!/decodeAndRender\(SAMPLE/.test(emptyHashBranch), "首屏不自动解析�
 assert(/await ensureData\(\)/.test(emptyHashBranch), "首屏进卡库前先加载数据（否则空白）");
 assert(/restoreView\(\)/.test(emptyHashBranch), "首屏按上次停留的视图落脚，无记录则为卡库");
 /* 外部分享链接与示例按钮要走相反的路：直接展示牌组 */
-assert(/decodeAndRender\(h\);\s*switchView\("grid"\)/.test(mainSrc), "分享码链接解析后直接进卡面视图");
-assert(/decodeAndRender\(SAMPLE\)\.then\(\(\) => switchView\("grid"\)\)/.test(mainSrc), "「加载示例牌组」后直接进卡面视图");
+assert(/const ok = await decodeAndRender\(h\);\s*if \(ok\) switchView\("grid"\)/.test(mainSrc), "分享码链接解析成功后再进卡面视图（失败留在原页）");
+assert(/decodeAndRender\(SAMPLE\)\.then\(ok => \{ if \(ok\) switchView\("grid"\); \}\)/.test(mainSrc), "「加载示例牌组」成功后进卡面视图");
 
 
 /* ===== 7. 指针引擎 + 菜单系统：长按/右键/悬停统一交互 ===== */

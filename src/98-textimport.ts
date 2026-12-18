@@ -162,6 +162,9 @@ export function loadTextDeck(res: TIResult): TILoadStat {
     const a = activeDeck();
     if (a) a.note = res.note;
   }
+  /* 新建牌组即活动牌组：标记展示来源并同步卡面 / 列表投影，导入后不会还停在旧牌组 */
+  state.currentSource = "deck";
+  state.currentDeckId = d.id;
   saveDraft();
   return { id: d.id, kinds: draft.cards.size, total: [...draft.cards.values()].reduce((a, c) => a + c, 0) };
 }
@@ -245,7 +248,9 @@ document.addEventListener("click", ev => {
     if (!tiParsed) return;
     const stat = loadTextDeck(tiParsed);
     state.overlayStack = []; setOverlayOpen(false);
-    toast(`已载入为新牌组：${stat.kinds} 种 ${stat.total} 张（牌组工具 → 管理面板可查看）`);
+    toast(`已载入为新牌组：${stat.kinds} 种 ${stat.total} 张`);
+    const tab = document.querySelector ? document.querySelector('.tab[data-view="grid"]') as HTMLElement | null : null;
+    if (tab && typeof tab.click === "function") tab.click();
   } else if (act === "pick") {
     if (!tiParsed) return;
     const list = b.dataset.kind === "char" ? tiParsed.chars : tiParsed.cards;

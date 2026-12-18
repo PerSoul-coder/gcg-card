@@ -22,6 +22,11 @@ export interface AppState {
   overlayStack: OverlayEntry[];
   /** 详情“时间机器”当前查看的版本；空串 = 最新。 */
   asOfVersion: string;
+  /** 当前展示牌组的来源：share = 粘贴/打开分享码；deck = 个人活动牌组投影。
+   *  null = 尚未显示。只有 source=deck 时，编辑活动牌组才会实时同步到卡面/列表。 */
+  currentSource?: "share" | "deck" | null;
+  /** source=deck 时对应的个人牌组 id。 */
+  currentDeckId?: number | null;
 }
 
 export const state: AppState = {
@@ -30,6 +35,8 @@ export const state: AppState = {
   deckOrder: [],
   overlayStack: [],
   asOfVersion: "",
+  currentSource: null,
+  currentDeckId: null,
 };
 
 /** 清空视图状态（供「刷新数据」使用）。数据索引由 records.ts 自己重置。 */
@@ -38,4 +45,6 @@ export function resetViewState(): void {
   state.deckOrder = [];
   state.overlayStack = [];
   state.asOfVersion = "";
+  state.currentSource = null;
+  state.currentDeckId = null;
 }

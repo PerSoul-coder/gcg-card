@@ -7,6 +7,7 @@
  * 口径约束：统计只做描述（对局数、胜率、先后手拆分、按对手角色），样本量与数字
  * 永远一起出现；不做评分、不预测、不把 3 局 2 胜说成「66% 胜率很强」。 */
 import { STORAGE_KEYS } from "../core/resources";
+import { bumpPersonal } from "../core/store";
 import { recordOfId } from "./records";
 import type { MatchRecord } from "../types";
 
@@ -39,8 +40,9 @@ export function loadMatches(): void {
     if (Array.isArray(raw)) for (const x of raw) { const m = normalizeMatch(x); if (m) matches.push(m); }
   } catch (e) { /* 损坏的本地存储按空处理 */ }
 }
-function saveMatches(): void {
+function saveMatches(origin?: string): void {
   try { localStorage.setItem(STORAGE_KEYS.matches, JSON.stringify(matches)); } catch (e) {}
+  bumpPersonal("matches", origin);
 }
 /** 新增一条对局（最新的在前）；超限时丢最旧的。返回入库后的记录。 */
 export function addMatch(input: unknown): MatchRecord | null {
@@ -57,6 +59,16 @@ export function removeMatch(at: number): boolean {
   matches.splice(i, 1);
   saveMatches();
   return true;
+}
+/** 恢复一条被删除的对局（撤销 / 测试用）：按时间放回，同时间戳覆盖。 */
+export function restoreMatch(m: MatchRecord): void {
+  const clean = normalizeMatch(m);
+  if (!clean) return;
+  const i = matches.findIndex(x => x.at === clean.at);
+  if (i >= 0) matches[i] = clean; else matches.push(clean);
+  matches.sort((a, b) => b.at - a.at);
+  if (matches.length > MATCH_CAP) matches.length = MATCH_CAP;
+  saveMatches();
 }
 export function clearMatches(): void {
   matches.length = 0;
@@ -91,7 +103,7 @@ export function pruneMatches(): void {
     m.chars = mine;
     m.opp = opp;
   }
-  if (dirty) saveMatches();
+  if (dirty) saveMatches("prune");
 }
 
 export interface WinSplit { n: number; wins: number; rate: number }

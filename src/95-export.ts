@@ -13,6 +13,7 @@ import { showHelp } from "./90-detail";
 import { decodeRaw, encodeRaw } from "./10-codec";
 import { dsLatestVersion } from "./07-dataset";
 import { state } from "./data/state";
+import { recordAt } from "./data/history";
 import type { ExportCard, ExportChar } from "./types";
 import { API, LANG, imgFull } from "./core/resources";
 import { toast } from "./core/dom";   /* copyText 已在上面与 $ 一并导入 */
@@ -77,10 +78,12 @@ function deckMarkdown() {
   return L.join("\n");
 }
 /* 牌组指南：在 Markdown 牌表上补医生摘要，适合贴到群 / 论坛做复盘。
-   只写规则事实与样本读数，不写强度结论。 */
+   医生分析必须针对「正在展示的这副牌」——不是碰巧停在活动草稿里的另一套。 */
 function deckGuideMarkdown(): string {
   if (!state.current) throw new Error("请先解析一个牌组");
-  const a = deckAnalysis(draft, "");
+  const cards = new Map<number, number>();
+  for (const t of state.current.order) for (const x of state.current.groups[t]) cards.set(x.id, x.count);
+  const a = deckAnalysis({ chars: [...state.current.charIds], cards } as typeof draft, "");
   const issues = a.issues.length
     ? a.issues.map(i => `- **[${i.level === "err" ? "错误" : i.level === "warn" ? "警告" : "建议"}]** ${i.text}`).join("\n")
     : "- 按当前版本未发现落空或超限的构筑问题。";
@@ -235,7 +238,13 @@ $("btnDeckRestore").addEventListener("click", () => {
   };
   inp.click();
 });
-$("btnPrint").addEventListener("click", () => { closeMenus(); window.print(); });
+$("btnPrint").addEventListener("click", () => {
+  closeMenus();
+  /* 打印的是牌表：先切到列表视图再调起打印，避免在卡库/卡面打印出无关页面 */
+  const tab = document.querySelector ? document.querySelector('.tab[data-view="list"]') as HTMLElement | null : null;
+  if (tab && typeof tab.click === "function") tab.click();
+  setTimeout(() => { try { window.print(); } catch (e) {} }, 80);
+});
 $("btnHelp").addEventListener("click", () => { closeMenus(); showHelp(); });
 
 /* ---------- 导出动作注册表 ----------
@@ -287,11 +296,14 @@ const EXPORT_ACTIONS: Array<{ id: string; label: string; hint?: string; run: () 
     run: () => {
       const top = state.overlayStack[state.overlayStack.length - 1];
       if (!top || top.kind !== "detail") { toast("先打开一张卡的详情，再导出单卡分享图", true); return; }
-      const rec = recordOfId(top.id);
-      if (!rec) { toast("找不到这张卡的记录", true); return; }
+      const raw = recordOfId(top.id);
+      if (!raw) { toast("找不到这张卡的记录", true); return; }
+      /* 时间机器停在历史版本时：图用该版本文本，二维码 / 链接也带 @vX */
+      const asOf = state.asOfVersion || "";
+      const rec = asOf ? (recordAt(raw, asOf) || raw) : raw;
       toast("正在生成单卡分享图…");
       void (async () => {
-        const canvas = await renderCardShareCanvas(rec, { href: location.href });
+        const canvas = await renderCardShareCanvas(rec, { href: location.href, hash: "#card=" + top.id + (asOf ? "@" + asOf : "") });
         const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, "image/png"));
         if (!blob) throw new Error("canvas 导出失败");
         download(`gi-card-${fileStamp().replace("gi-deck-", "")}.png`, blob, "image/png");
@@ -321,6 +333,8 @@ $("exportMenu").addEventListener("click", ev => {
 /* ---------- 分享码 ---------- */
 /* 按分享码原始顺序（而非分组顺序）重建，保证再编码逐字节还原 */
 function encodeCurrent() {
+  if (!state.current) throw new Error("请先解析或载入一个牌组");
+  if (!state.current.code) throw new Error("当前牌组未满足 3 名角色 + 30 张行动牌，不能生成分享码");
   const ids = [...state.current!.charIds, ...state.current!.cardIds];
   const shareIds = ids.map(id => {
     const s = shareOfId(id);

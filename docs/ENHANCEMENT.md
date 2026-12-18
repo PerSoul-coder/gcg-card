@@ -256,6 +256,22 @@ Liquipedia（无分区）、ambr.top / hakush.in（TLS 不通）、Honey Impact�
 
 测试同步：`test-deps` 构筑门槛覆盖改为 158 张需角色；`test-enhance` 版本/beta/历史/样本数量同步 v7.3；新增数据由 `test-enhance`/既有数据测试守护。
 
+## 9f. 体验底座第二轮（2026-12-18）
+
+目标不是继续加按钮，而是把已有能力连成「改得安全、看的一致、做得到下一步」：
+
+| 能力 | 实现要点 |
+| --- | --- |
+| 变更总线与记忆 | `core/store.ts`：`bumpPersonal(scope, origin)` 在牌组 / 收藏 / 拥有 / 对局 / 视图 / 最近落盘后递增版本；`subscribePersonal` 驱动 99-main 的跨界面同步（详情收藏/拥有、卡库瓦片、医生面板、资料库结果）；`memoPersonal` 让缺卡总账按 decks/owned 版本缓存 |
+| 撤销栈 | `core/undo.ts`：`pushUndo` / `recordUndo` / `undoLast` / `undoRecord`（仅允许栈顶）；提示条「撤销」+ `Ctrl/⌘+Z`（输入态交还原生）。接入：删除牌组、清空草稿、移出角色/卡牌、恢复快照、换牌、清空/单条拥有、整套标记拥有、删除/清空对局、删除视图 |
+| 活动牌组投影 | `data/deck-view.ts` 统一 `projectDeck` / `deckOrderOf`；`85-views.syncCurrentFromActive` 在活动牌组变更时刷新 summary / grid / list / toolbar；`state.currentSource` 区分 `share` 与 `deck`；`loadDecks` 恢复持久化的 `activeDeckId`；新建/复制/切换/导入/恢复/载入当前牌组都走同一投影；不完整草稿也能恢复卡面 |
+| 上下文指令 | `setPaletteActions` 接受函数源；`99-main` 组装「当前」动作：记一局（预选牌组）、复制分享码、查看换牌建议、标为已拥有、打开对比、撤销上一步 |
+| 规则感知换牌 | `82-doctor.replacementCandidates` 先以门槛/版本/容量/元素骰做 O(1) 初筛，再对前 18 个候选跑完整 `deckProblems + deckAnalysis` 试算（不新增 warn/err），按相似度与拥有状态排序；`replacementTargets` 从医生警告/错误与缺卡目标聚合；`draftSwapCard` 原子替换并可撤销 |
+| 视图管理 | overlay `kind:"views"`（`86-saved-views`）：输入框改名（回车/失焦）、应用、复制 `#v=` 链接、删除（可撤销）；`applyViewSpec` 重置旧分类 chip |
+| 交互一致性修复 | 新建/复制牌组立即落盘；分享码解析失败不切到空卡面；资料库深链重置一次性筛选；医生规则链接 `data-term` 生效；版本 `<select>` 方向键不翻卡；牌组入口才使用牌组翻页上下文；`Ctrl+P` 先切列表；对局换牌组保留备注；时间机器单卡分享图使用旧版本文本与 `@vX` 链接；牌组面板角色头像收紧为 82px 封面条 |
+
+测试：新增 `tests/test-ux.mjs`（22 个测试文件全绿）。
+
 ## 10. 非目标
 
 - 不做多语言 UI/卡文（仅保留现有英文名）。

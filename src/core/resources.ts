@@ -14,6 +14,7 @@ export const STORAGE_KEYS = {
   recent: "gi-viewer-recent",
   draft: "gi-viewer-draft",
   decks: "gi-viewer-decks",
+  activeDeck: "gi-viewer-active-deck",
   browseExpanded: "gi-viewer-browse-exp",
   browseOther: "gi-viewer-browse-other",
   browseUnbuildable: "gi-viewer-browse-ub",

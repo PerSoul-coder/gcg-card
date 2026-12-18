@@ -2,7 +2,8 @@
 import { decodeRaw } from "./10-codec";
 import { $ } from "./core/dom";
 import { ensureData } from "./20-data";
-import { idOfShare, recordOfId, nameOfId } from "./data/records";
+import { idOfShare, recordOfId } from "./data/records";
+import { projectDeck, deckOrderOf } from "./data/deck-view";
 import { renderGrid, renderList, renderSummary } from "./85-views";
 import { state } from "./data/state";
 import { STORAGE_KEYS, eleIcon } from "./core/resources";
@@ -73,54 +74,32 @@ function parseShareIds(code) {
 }
 
 /* ---------- 解析主流程（分享码 → 牌组） ---------- */
-async function decodeAndRender(code: string, opts: { noHash?: boolean; noHistory?: boolean; silent?: boolean } = {}) {
+async function decodeAndRender(code: string, opts: { noHash?: boolean; noHistory?: boolean; silent?: boolean } = {}): Promise<boolean> {
   code = code.trim();
-  if (!code) return;
+  if (!code) return false;
   $<HTMLInputElement>("btnDecode").disabled = true;
   if (!opts.silent) setStatus(`<span class="spin"></span>解析中…`);
   try {
     await ensureData();
-    const { charIds, cardIds, countMap } = parseShareIds(code);
-    const groups = {};
-    for (const [id, count] of countMap) {
-      const e = recordOfId(id);
-      if (!e) throw new Error(`未知卡牌 id ${id}`);
-      const type = e.typeZh;
-      (groups[type] ??= []).push({
-        id, count, name: e.name, type, typeRaw: e.typeRaw, element: e.stats.element,
-        tags: e.stats.tags, tagsRaw: e.stats.tagsRaw,
-        playCost: e.stats.cost, dice: e.stats.dice, energy: e.stats.energy,
-        related: e.rel.relatedCharacterId == null ? null : nameOfId(e.rel.relatedCharacterId),
-        relatedId: e.rel.relatedCharacterId ?? null,
-        restrictions: e.reqs.play, deckReqs: e.reqs.deck,
-        effect: e.desc.effect.trim(), since: e.version,
-      });
-    }
-    const known = ["装备牌", "支援牌", "事件牌", "援助牌"];
-    const order = known.filter(t => groups[t]).concat(Object.keys(groups).filter(t => !known.includes(t)));
-
-    state.current = {
-      code, charIds, cardIds,
-      chars: charIds.map(id => {
-        const c = recordOfId(id);
-        if (!c) throw new Error(`未知角色 id ${id}`);
-        return { id, name: c.name, hp: c.stats.hp ?? undefined, energy: c.stats.maxEnergy ?? undefined,
-          since: c.version, element: c.stats.element };
-      }),
-      groups, order,
-    };
-    state.deckOrder = [...state.current!.chars.map(c => c.id),
-      ...order.flatMap(t => state.current!.groups[t].map(x => x.id))];
+    const { charIds, cardIds } = parseShareIds(code);
+    state.current = projectDeck(charIds, cardIds, code);
+    /* 分享码视图是「查看别人的牌组」：不自动改写个人活动牌组；只有显式载入
+       或切换到自己的牌组时才把当前视图绑定到活动牌组（source = deck）。 */
+    state.currentSource = "share";
+    state.currentDeckId = null;
+    state.deckOrder = deckOrderOf(state.current);
 
     renderSummary(); renderGrid(); renderList();
     /* 摘要只属于「卡面视图」：在卡库/列表里解析牌组不应把整块摘要顶到标签栏上方 */
     $("summary").style.display = state.currentView === "grid" ? "block" : "none";
     (["btnCopyCode", "btnCopyLink", "btnExport"] as const).forEach(b => $<HTMLButtonElement>(b).disabled = false);
-    if (!opts.silent) setStatus(`解析成功：3 名角色 + ${cardIds.length} 张行动牌（去重 ${countMap.size} 种）`, "ok");
+    if (!opts.silent) setStatus(`解析成功：3 名角色 + ${cardIds.length} 张行动牌（去重 ${new Set(cardIds).size} 种）`, "ok");
     if (!opts.noHash) safeReplaceState(null, "#" + code);   /* Safari 限速超限时丢地址栏同步，不中断解析 */
     if (!opts.noHistory && !opts.silent) pushHistory({ code, chars: state.current!.chars.map(c => ({ name: c.name, el: c.element })) });
+    return true;
   } catch (e) {
     if (!opts.silent) setStatus(`解析失败：${(e as Error).message}`, "err");
+    return false;
   } finally {
     $<HTMLInputElement>("btnDecode").disabled = false;
   }

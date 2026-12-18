@@ -21,10 +21,12 @@ import { toggleFav } from "./45-pool";
 import { browseTile } from "./85-views";
 import { overlayClose, showDetail, showDetailAt } from "./90-detail";
 import { activeDeckId, decks, draftAdd, importDeckAs, openDraftPanel, setActiveDeckById } from "./80-deck";
-import { addOwned, clearOwned, isOwned, owned } from "./data/ownership";
+import { addOwned, clearOwned, isOwned, owned, removeOwned } from "./data/ownership";
 import { deckAnalysis } from "./82-doctor";
 import { versionImpact } from "./83-version-impact";
-import { addMatch, clearMatches, fmtMatchTime, matchStats, matches, removeMatch } from "./data/matches";
+import { addMatch, addMatches, clearMatches, fmtMatchTime, matchStats, matches, removeMatch, restoreMatch } from "./data/matches";
+import { recordUndo } from "./core/undo";
+import { memoPersonal } from "./core/store";
 import type { WinSplit } from "./data/matches";
 import {
   HOT_STATUS_ZH, NEWS_KIND_ZH, deckCodeOf, deckDay, decksUsing, fmtNewsDate, hotModes, hotStatus,
@@ -84,6 +86,7 @@ function syncKbHash(): void { safeReplaceState(null, kbHash()); }
 export function openKb(sec: string, extra: {
   ver?: string; card?: number | null; kind?: string;
   deckQ?: string; src?: "square" | "kqm"; rulesCh?: number; rulesQ?: string;
+  matchDeckId?: number | null;
 } = {}): void {
   /* 单一入口：从详情 / 帮助里跳过来时先收起弹层，否则资料库被盖在弹层下面 */
   overlayClose();
@@ -97,6 +100,11 @@ export function openKb(sec: string, extra: {
   if (extra.src != null) kbState.src = extra.src;
   kbState.rulesCh = extra.rulesCh != null ? (Number(extra.rulesCh) || 0) : 0;
   kbState.rulesQ = extra.rulesQ != null ? extra.rulesQ : "";
+  if (extra.matchDeckId !== undefined) {
+    kbState.matchDeckId = extra.matchDeckId == null ? null : Number(extra.matchDeckId);
+    kbState.matchOpp = [];
+    kbState.matchFilterDeck = null; kbState.matchFilterWin = ""; kbState.matchFilterFirst = "";
+  }
   kbState.more = 0; kbState.openDeck = -1;
   syncKbHash();
   switchView("kb");
@@ -108,6 +116,11 @@ export function applyKbHash(h: string): boolean {
   kbState.sec = secOf(m[1]).id;
   kbState.card = null; kbState.trio = null; kbState.metaKind = ""; kbState.more = 0; kbState.openDeck = -1;
   kbState.deckQ = ""; kbState.rulesQ = ""; kbState.rulesCh = 0;
+  /* 深链是完整状态：未出现的参数必须回到默认，不能沿用上一次会话遗留的筛选 */
+  kbState.ver = ""; kbState.src = "square";
+  kbState.enemyEl = ""; kbState.enemyQ = "";
+  kbState.matchDeckId = null; kbState.matchOpp = [];
+  kbState.matchFilterDeck = null; kbState.matchFilterWin = ""; kbState.matchFilterFirst = "";
   for (const kv of (m[2] || "").split("&")) {
     const i = kv.indexOf("=");
     if (i < 0) continue;
@@ -406,26 +419,29 @@ function metaResultsHtml(): string {
 interface LedgerRow { id: number; name: string; kind: string; text: string; total: number; deckNames: string[] }
 
 /** 缺卡总账：跨全部牌组汇总「我的拥有」缺口，而不是只看当前牌组医生。
- *  同一张卡在 N 套牌里缺，只出现一行；数量是各套缺口之和。 */
+ *  同一张卡在 N 套牌里缺，只出现一行；数量是各套缺口之和。
+ *  按 decks / owned 版本记忆：切到收藏页或刷新拥有后不重复分析全部牌组。 */
 function missingLedger(): LedgerRow[] {
   if (!owned.size) return [];
-  const map = new Map<number, LedgerRow>();
-  for (const d of decks) {
-    let ana;
-    try {
-      ana = deckAnalysis({ chars: [...d.chars], cards: new Map(d.cards) } as Draft, "");
-    } catch (e) {
-      /* 备份恢复等路径可能带来畸形牌组：跳过这一套，不让收藏页整块崩掉 */
-      continue;
+  return memoPersonal("kb.missingLedger", ["decks", "owned"], () => {
+    const map = new Map<number, LedgerRow>();
+    for (const d of decks) {
+      let ana;
+      try {
+        ana = deckAnalysis({ chars: [...d.chars], cards: new Map(d.cards) } as Draft, "");
+      } catch (e) {
+        /* 备份恢复等路径可能带来畸形牌组：跳过这一套，不让收藏页整块崩掉 */
+        continue;
+      }
+      for (const m of ana.missing) {
+        const cur: LedgerRow = map.get(m.id) || { id: m.id, name: m.name, kind: m.kind || "其他", text: m.text || "", total: 0, deckNames: [] };
+        cur.total += m.count;
+        if (!cur.deckNames.includes(d.name)) cur.deckNames.push(d.name);
+        map.set(m.id, cur);
+      }
     }
-    for (const m of ana.missing) {
-      const cur: LedgerRow = map.get(m.id) || { id: m.id, name: m.name, kind: m.kind || "其他", text: m.text || "", total: 0, deckNames: [] };
-      cur.total += m.count;
-      if (!cur.deckNames.includes(d.name)) cur.deckNames.push(d.name);
-      map.set(m.id, cur);
-    }
-  }
-  return [...map.values()].sort((a, b) => b.deckNames.length - a.deckNames.length || b.total - a.total || a.name.localeCompare(b.name, "zh"));
+    return [...map.values()].sort((a, b) => b.deckNames.length - a.deckNames.length || b.total - a.total || a.name.localeCompare(b.name, "zh"));
+  });
 }
 
 function ledgerHtml(): string {
@@ -541,6 +557,7 @@ export function submitMatchForm(): boolean {
   if (!m) { toast("我方牌组里没有角色：先在牌组管理里凑齐角色", true); return false; }
   kbState.matchDeckId = deck ? deck.id : null;
   renderKbView();
+  recordUndo("已记录一局", "记录对局", () => { removeMatch(m.at); renderKbResults(); });
   return true;
 }
 const winCell = (s: WinSplit): string => `<div class="kb-wincell"><b>${s.rate}%</b><small>${s.wins} 胜 ${s.n - s.wins} 负 · ${s.n} 局</small></div>`;
@@ -716,9 +733,16 @@ $("view-kb").addEventListener("change", ev => {
   const t = ev.target as HTMLElement;
   if (t.id === "kbmDeck") {
     kbState.matchDeckId = Number((t as HTMLSelectElement).value);
-    /* 换牌组后同步预览行：只重建表单，结果区（战绩）不动 */
-    const form = $("kbMatchForm");
-    if (form) form.outerHTML = matchFormHtml();
+    /* 只更新预览行，不整块重建表单：否则用户刚填的备注与焦点会被清掉 */
+    const cur = decks.find(d => d.id === kbState.matchDeckId);
+    const oppSel = ["kbmOpp0", "kbmOpp1", "kbmOpp2"].map(id => {
+      const el = $<HTMLSelectElement>(id);
+      return el ? Number(el.value) || 0 : 0;
+    }).filter(n => n > 0);
+    const note = $("kbMatchForm")?.querySelector?.(".dnote");
+    if (note) note.innerHTML = cur
+      ? `记为：${avatars(cur.chars)} 对 ${oppSel.length ? avatars(oppSel) : "（请选择对手角色）"}`
+      : "我方角色取自所选牌组；对手可只填已知的。";
     return;
   }
   if (t.id === "kbmOpp0" || t.id === "kbmOpp1" || t.id === "kbmOpp2") {
@@ -839,20 +863,29 @@ $("view-kb").addEventListener("click", ev => {
     return;
   }
   const ownClr = hit("[data-kbownclear]");
-  if (ownClr) { clearOwned(); toast("已清空拥有标记"); renderKbResults(); return; }
+  if (ownClr) {
+    const before = [...owned];
+    clearOwned("kb");
+    renderKbResults();
+    if (before.length) recordUndo("已清空拥有标记", "清空拥有标记", () => { addOwned(before, "undo"); renderKbResults(); });
+    return;
+  }
   const ownOne = hit("[data-kbown]");
   if (ownOne) {
-    const n = addOwned([Number(ownOne.dataset.kbown)]);
+    const id = Number(ownOne.dataset.kbown);
+    const n = addOwned([id], "kb");
     renderKbResults();
-    toast(n ? "已标记为拥有" : "这张牌已经标记过");
+    if (n) recordUndo("已标记为拥有", "标记拥有", () => { removeOwned([id], "undo"); renderKbResults(); });
+    else toast("这张牌已经标记过");
     return;
   }
   const ownAll = hit("[data-kbownall]");
   if (ownAll) {
-    const ids = missingLedger().map(r => r.id);
-    const n = ids.length ? addOwned(ids) : 0;
+    const ids = missingLedger().map(r => r.id).filter(id => !isOwned(id));
+    const n = ids.length ? addOwned(ids, "kb") : 0;
     renderKbResults();
-    toast(n ? `已标记 ${n} 种缺卡为拥有` : "没有可标记的缺卡");
+    if (n) recordUndo(`已标记 ${n} 种缺卡为拥有`, "批量标记拥有", () => { removeOwned(ids, "undo"); renderKbResults(); });
+    else toast("没有可标记的缺卡");
     return;
   }
   const copyMiss = hit("[data-kbcopymiss]");
@@ -863,14 +896,23 @@ $("view-kb").addEventListener("click", ev => {
     return;
   }
   const mDel = hit("[data-kbmdel]");
-  if (mDel) { removeMatch(Number(mDel.dataset.kbmdel)); renderKbResults(); return; }
+  if (mDel) {
+    const at = Number(mDel.dataset.kbmdel);
+    const rec = matches.find(m => m.at === at);
+    if (rec) {
+      const copy = { ...rec, chars: [...rec.chars], opp: [...rec.opp] };
+      removeMatch(at);
+      renderKbResults();
+      recordUndo("已删除该条对局记录", "删除对局记录", () => { restoreMatch(copy); renderKbResults(); });
+    }
+    return;
+  }
   const mClr = hit("[data-kbmclear]");
   if (mClr) {
-    /* 清空不可恢复：按钮点第一次只变文案确认，第二次才执行（3 秒内有效） */
-    const now = Date.now();
-    if (kbClearArm && now - kbClearArm < 3000) { clearMatches(); kbClearArm = 0; toast("已清空对局记录"); }
-    else { kbClearArm = now; toast("再点一次确认清空全部对局记录"); return; }
+    const before = matches.map(m => ({ ...m, chars: [...m.chars], opp: [...m.opp] }));
+    clearMatches();
     renderKbResults();
+    if (before.length) recordUndo("已清空对局记录", "清空对局记录", () => { addMatches(before); renderKbResults(); });
     return;
   }
   /* 卡片网格（新增的牌 / 魔物牌）里的瓦片动作与卡库一致 */

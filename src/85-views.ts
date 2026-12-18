@@ -7,10 +7,11 @@ import { CAT_ORDER, clearBrowseFilters, descSnippet, hlText, loadRecent, nearNam
 import { termEntries } from "./40-concepts";
 import { MECHS, mechLabel, mechMaskOf } from "./44-mechs";
 import { POOL_TYPE_ORDER, pool, poolStats, poolVersion, verCmp } from "./45-pool";
-import { activeDeck, copyLimit, draft, draftAdd, isCore, toggleCore } from "./80-deck";
+import { activeDeck, activeDeckId, copyLimit, draft, draftAdd, draftEncode, isCore, toggleCore } from "./80-deck";
 import { dataReady } from "./20-data";
 import { openTermName, showDetail, showDetailAt } from "./90-detail";
 import { state } from "./data/state";
+import { projectDeck, deckOrderOf } from "./data/deck-view";
 import { STORAGE_KEYS, ELE_ZH, ELE_COLOR, ENERGY_ICON, eleIcon, enPips, ICON_PLUS, ICON_STAR } from "./core/resources";
 import { favs, isFav, toggleFav } from "./45-pool";
 import { rcStripHtml } from "./46-recent";
@@ -123,6 +124,58 @@ $("summary").addEventListener("click", ev => {
   renderList();
 });
 
+/* ---------- 当前展示牌组 ↔ 个人活动牌组 ----------
+   卡面 / 列表 / 概览 / 导出消费的都是 state.current。过去活动牌组（draft/decks）与
+   解析结果（state.current）各写各的：在选择牌组、载入社区牌组、管理面板里改牌后，
+   卡面视图仍停在上一次解析的旧牌组。这里给「个人牌组」一个统一的投影入口：
+   只要当前显示来源是 deck（或尚无展示），编辑活动牌组就把最新内容投影回 state.current。
+   外部分享码视图（source=share）不被个人草稿编辑悄悄覆盖。 */
+export function syncCurrentFromActive(opts: { keepSource?: boolean } = {}): boolean {
+  if (!dataReady) return false;
+  const chars = [...draft.chars];
+  const cards = [...draft.cards].map(([id, c]) => [Number(id), Number(c)] as [number, number]);
+  const total = cards.reduce((a, [, c]) => a + c, 0);
+  const link = (): void => {
+    if (opts.keepSource) return;
+    state.currentSource = "deck";
+    state.currentDeckId = activeDeckId;
+  };
+  const setToolbar = (on: boolean): void => {
+    (["btnCopyCode", "btnCopyLink", "btnExport"] as const).forEach(b => {
+      const el = $<HTMLButtonElement>(b);
+      if (el) el.disabled = !on;
+    });
+  };
+  if (!chars.length && !total) {
+    if (!opts.keepSource) {
+      state.current = null;
+      state.deckOrder = [];
+      state.currentSource = "deck";
+      state.currentDeckId = activeDeckId;
+    }
+    renderGrid(); renderList();
+    if (!opts.keepSource) {
+      const sum = $("summary");
+      if (sum && sum.innerHTML) sum.innerHTML = "";
+      setToolbar(false);
+    }
+    return false;
+  }
+  let code = "";
+  try { code = draftEncode(); } catch (e) { code = ""; }
+  let view;
+  try { view = projectDeck(chars, cards.flatMap(([id, c]) => Array(c).fill(id)), code); }
+  catch (e) { return false; }
+  state.current = view;
+  state.deckOrder = deckOrderOf(view);
+  link();
+  renderSummary(); renderGrid(); renderList();
+  const sum = $("summary");
+  if (sum && sum.style) sum.style.display = state.currentView === "grid" ? "block" : "none";
+  setToolbar(true);
+  return true;
+}
+
 /* ---------- 卡面视图 ---------- */
 function tileHtml(x) {
   const badges = depBadges(allReqs(x));
@@ -207,7 +260,7 @@ function renderList() {
   $("view-list").innerHTML = `
     <div class="print-head">七圣召唤 · 牌组牌表<small>　${state.current!.chars.map(c => esc(c.name)).join(" / ")}${activeDeck()?.name ? ` · ${esc(activeDeck()!.name)}` : ""}</small></div>
     <div class="list-tools"><input id="listSearch" placeholder="筛选：名称 / 限制 / 标签 / 效果关键词…" value="${esc(listFilter)}">
-      <span class="hint">点击行看详情 · 点表头排序 · 快捷键 1/2 切视图 · / 聚焦筛选 · Ctrl+P 打印</span></div>` +
+      <span class="hint">点击行看详情 · 点表头排序 · 快捷键 1/2 切视图 · / 打开卡库检索 · Ctrl+P 打印</span></div>` +
     (sections || `<div class="empty-hint slim">无匹配卡牌</div>`);
   $("listSearch").addEventListener("input", e => {
     listFilter = (e.target as HTMLInputElement).value;
@@ -1187,7 +1240,7 @@ $("view-browse").addEventListener("click", ev => {
   /* 检索结果区：范围开关 / 分类 chips / 热门词 / 概念 / 详情 */
   const scopeBtn = (ev.target as HTMLElement).closest("[data-scope]");
   if (scopeBtn) { toggleSearchScope(scopeBtn.dataset.scope); return; }
-  if ((ev.target as HTMLElement).closest("[data-scope-clear]")) { clearBrowseFilters(); return; }
+  if ((ev.target as HTMLElement).closest("[data-scope-clear]")) { clearBrowseFilters(); syncBrowseHash(); return; }
   const q = (ev.target as HTMLElement).closest("[data-q]");
   if (q) { applyBrowseQuery(q.dataset.q || ""); return; }
   const f = (ev.target as HTMLElement).closest("[data-f]");

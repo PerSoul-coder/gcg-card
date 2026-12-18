@@ -543,7 +543,8 @@ export type OverlayEntry =
   | (OverlayBase & DeckDiffEntry)
   | (OverlayBase & { kind: "qr" })
   | (OverlayBase & { kind: "textimport" })
-  | (OverlayBase & { kind: "cache" });
+  | (OverlayBase & { kind: "cache" })
+  | (OverlayBase & { kind: "views" });
 
 /* ---------- 卡池条目 ----------
    把角色与实体卡摊平成同一种形状，供卡库、检索、对比、导出共用。

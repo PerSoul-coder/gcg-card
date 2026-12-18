@@ -3,16 +3,19 @@ import { costText, deckReqMet, reqGapText } from "./30-deps";
 import { recordOfId, shareOfId, isCharId } from "./data/records";
 import { $ } from "./core/dom";
 import { decodeRaw, encodeRaw } from "./10-codec";
-import { syncTileQty } from "./85-views";
+import { syncCurrentFromActive, syncTileQty } from "./85-views";
 import { addFavs, favs } from "./45-pool";
 import { state } from "./data/state";
-import { deckAnalysis } from "./82-doctor";
+import { deckAnalysis, replacementTargets } from "./82-doctor";
+import { openTermName } from "./90-detail";
 import { STORAGE_KEYS, imgIcon, eleIcon, ICON_X, ICON_PLUS, ICON_STAR } from "./core/resources";
 import { esc, toast } from "./core/dom";
 import { registerLayer, setModalLayer } from "./core/layers";
+import { recordUndo } from "./core/undo";
+import { bumpPersonal } from "./core/store";
 
 import { historyVersions } from "./data/history";
-import { addOwned, isOwned, owned } from "./data/ownership";
+import { addOwned, isOwned, owned, removeOwned } from "./data/ownership";
 import { addMatches, matches } from "./data/matches";
 import { nearestDecks, pairsOf, squareDecks, squareMeta } from "./data/community";
 import type { Deck, Draft, MatchRecord } from "./types";
@@ -63,6 +66,7 @@ function normalizeDeck(raw: unknown): Deck | null {
 }
 function loadDecks() {
   decks = [];
+  activeDeckId = null;
   try {
     const d = JSON.parse(localStorage.getItem(STORAGE_KEYS.decks) || "null");
     if (Array.isArray(d)) {
@@ -72,14 +76,25 @@ function loadDecks() {
       }
     }
   } catch (e) { decks = []; }
+  /* 活动牌组也要恢复：旧实现只存 decks，刷新后永远跳回第一套 */
+  try {
+    const aid = Number(localStorage.getItem(STORAGE_KEYS.activeDeck) || "");
+    if (Number.isFinite(aid) && decks.some(d => d.id === aid)) activeDeckId = aid;
+  } catch (e) { /* 忽略损坏的偏好 */ }
 }
-function saveDecks() { try { localStorage.setItem(STORAGE_KEYS.decks, JSON.stringify(decks)); } catch (e) {} }
+function saveDecks() {
+  try {
+    localStorage.setItem(STORAGE_KEYS.decks, JSON.stringify(decks));
+    localStorage.setItem(STORAGE_KEYS.activeDeck, activeDeckId == null ? "" : String(activeDeckId));
+  } catch (e) {}
+  bumpPersonal("decks");
+}
 function activeDeck() { return decks.find(d => d.id === activeDeckId) || null; }
 let deckSeq = 0;
 function newDeck(name?: string): Deck {
   /* id 带序号后缀：同一毫秒连建多个牌组也不会碰撞 */
   const d: Deck = { v: 2, id: Date.now() * 1000 + (deckSeq++ % 1000), name: name || `牌组 ${decks.length + 1}`, chars: [], cards: [], updatedAt: Date.now() };
-  decks.unshift(d); activeDeckId = d.id; return d;
+  decks.unshift(d); activeDeckId = d.id; saveDecks(); return d;
 }
 
 /* ---------- 牌组的增删改（原先散落在入口的点击处理里） ----------
@@ -109,22 +124,41 @@ export function duplicateDeck(id) {
   d.cards = src.cards.map(([cardId, c]) => [cardId, c]);
   if (src.note) d.note = src.note;
   if (src.core) d.core = [...src.core];
+  saveDecks();
   syncFromActive(); renderDraft(); renderDraftPanel();
   return true;
 }
 
-/** 删除牌组；删到空时自动补一个空牌组，避免界面失去活动牌组。 */
-export function deleteDeckById(id) {
+/** 删除牌组；删到空时自动补一个空牌组，避免界面失去活动牌组。可撤销。 */
+export function deleteDeckById(id, opts: { silent?: boolean } = {}) {
+  const idx = decks.findIndex(d => d.id === id);
+  if (idx < 0) return false;
+  const removed = decks[idx];
+  const prevActive = activeDeckId;
+  const wasActive = prevActive === id;
+  let autoId: number | null = null;
   decks = decks.filter(d => d.id !== id);
-  if (!decks.length) newDeck();
-  else if (activeDeckId === id) activeDeckId = decks[0].id;
+  if (!decks.length) autoId = newDeck().id;
+  else if (wasActive) activeDeckId = decks[0].id;
   saveDecks(); syncFromActive(); renderDraft(); renderDraftPanel();
+  if (!opts.silent) {
+    recordUndo("牌组已删除", "删除牌组", () => {
+      if (autoId != null) decks = decks.filter(d => d.id !== autoId);
+      if (!decks.some(d => d.id === removed.id)) decks.splice(Math.min(idx, decks.length), 0, removed);
+      activeDeckId = wasActive ? removed.id : (prevActive != null && decks.some(d => d.id === prevActive) ? prevActive : decks[0]?.id ?? null);
+      saveDecks(); syncFromActive(); renderDraft(); renderDraftPanel();
+    });
+  }
+  return true;
 }
-/* 活动牌组 → draft 门面 */
+/* 活动牌组 → draft 门面；同时把当前展示牌组绑定到活动牌组（source=deck）。 */
 function syncFromActive() {
   const a = activeDeck();
   draft.chars = a ? [...a.chars] : [];
   draft.cards = new Map(a ? a.cards.map(([id, c]) => [Number(id), c]) : []);
+  state.currentSource = "deck";
+  state.currentDeckId = activeDeckId;
+  syncCurrentFromActive();
 }
 /* draft 门面 → 活动牌组并持久化（替代旧 saveDraft 语义）。
    每次真正改内容前留一份快照；连续点加号最多 8 份，够回看最近几次编辑，
@@ -150,12 +184,44 @@ function saveDraft() {
     a.updatedAt = Date.now();
   }
   saveDecks();
+  /* 只有当前展示绑定在个人牌组上（或还没有展示牌组）时才同步卡面/列表；
+     正在看别人分享码时编辑自己的牌组不覆盖外部分享视图。 */
+  if (state.currentSource === "deck" || !state.current) syncCurrentFromActive();
 }
-/** 恢复牌组快照：当前内容先作为一条新快照保留，恢复本身也可再撤销。 */
+/** 牌组内容快照：撤销闭包只恢复指定牌组，不依赖“撤销时谁是活动牌组”。 */
+interface DeckContent { chars: number[]; cards: Array<[number, number]> }
+function contentOf(d: { chars: number[]; cards: Array<[number, number]> }): DeckContent {
+  return { chars: [...d.chars], cards: d.cards.map(([id, c]) => [Number(id), Number(c)] as [number, number]) };
+}
+function activeContent(): { deckId: number | null; content: DeckContent } | null {
+  const d = activeDeck();
+  return d ? { deckId: d.id, content: contentOf(d) } : null;
+}
+/** 把内容写回指定牌组并刷新活动门面 / 展示投影 / 面板（撤销与交换共用）。 */
+function applyDeckContent(deckId: number | null, content: DeckContent): boolean {
+  const d = deckId == null ? null : decks.find(x => x.id === deckId);
+  if (!d) return false;
+  d.chars = [...content.chars];
+  d.cards = content.cards.map(([id, c]) => [id, c]);
+  d.updatedAt = Date.now();
+  saveDecks();
+  if (activeDeckId === d.id) {
+    draft.chars = [...d.chars];
+    draft.cards = new Map(d.cards.map(([id, c]) => [Number(id), c]));
+    if (state.currentSource === "deck" || !state.current) syncCurrentFromActive();
+  }
+  renderDraft(); renderDraftPanel();
+  return true;
+}
+function deckErrorSet(list: Array<{ text: string; ids: number[] }>): Set<string> {
+  return new Set(list.map(x => x.text));
+}
+/** 恢复牌组快照：当前内容先作为一条新快照保留，恢复本身也可撤销。 */
 export function restoreDeckRevision(id: number, at: number): boolean {
   const d = decks.find(x => x.id === id);
   const rev = d && (d.revisions || []).find(x => x.at === at);
   if (!d || !rev || !rev.chars.length && !rev.cards.length) return false;
+  const before = contentOf(d);
   const revs = d.revisions ? [...d.revisions] : [];
   revs.unshift({ at: Date.now(), chars: [...d.chars], cards: d.cards.map(([cid, c]) => [cid, c]) });
   d.revisions = revs.slice(0, 8);
@@ -163,25 +229,33 @@ export function restoreDeckRevision(id: number, at: number): boolean {
   d.cards = rev.cards.map(([cid, c]) => [cid, c]);
   d.updatedAt = Date.now();
   saveDecks(); syncFromActive(); renderDraft(); renderDraftPanel();
+  recordUndo("已恢复到该历史版本", "恢复历史版本", () => { applyDeckContent(id, before); });
   return true;
 }
 /* 恢复：读 decks；没有则迁移旧版单草稿；仍没有则建一个空牌组 */
 function loadDraft() {
   loadDecks();
-  if (!decks.length) {
-    try {
-      const d = JSON.parse(localStorage.getItem(STORAGE_KEYS.draft) || "null");
-      if (d && Array.isArray(d.chars) && d.cards && typeof d.cards === "object") {
-        const m = newDeck("我的牌组");
-        m.chars = d.chars.filter(id => Number.isFinite(id));
-        m.cards = Object.entries(d.cards as Record<string, number>)
-          .map(([k, v]): [number, number] => [Number(k), Number(v)])
-          .filter(([, v]) => Number.isFinite(v) && v > 0);
-      }
-    } catch (e) {}
-  }
+  let migrated = false;
+  try {
+    const d = JSON.parse(localStorage.getItem(STORAGE_KEYS.draft) || "null");
+    /* 旧版单草稿只在没有任何有内容的牌组时迁移：新版本启动会自动存一个空牌组，
+       不能因为这条空占位就把旧用户的草稿丢掉。 */
+    const emptyAll = decks.every(x => !x.chars.length && !x.cards.length);
+    if (d && Array.isArray(d.chars) && d.cards && typeof d.cards === "object" && (decks.length === 0 || emptyAll)) {
+      const m = decks.length ? decks[0] : newDeck("我的牌组");
+      if (decks.length) { m.name = "我的牌组"; activeDeckId = m.id; }
+      m.chars = d.chars.filter(id => Number.isFinite(id));
+      m.cards = Object.entries(d.cards as Record<string, number>)
+        .map(([k, v]): [number, number] => [Number(k), Number(v)])
+        .filter(([, v]) => Number.isFinite(v) && v > 0);
+      m.updatedAt = Date.now();
+      migrated = true;
+      try { localStorage.removeItem(STORAGE_KEYS.draft); } catch (e) {}
+    }
+  } catch (e) {}
   if (!decks.length) newDeck();
   else if (!activeDeck()) activeDeckId = decks[0].id;
+  if (migrated) saveDecks();
   syncFromActive();
 }
 /* 数据就绪后清理失效 id（数据版本更新导致旧卡不存在） */
@@ -228,8 +302,23 @@ function draftAdd(id) {
   } else { toast("该卡牌不可加入牌组", true); return; }
   saveDraft(); renderDraft(); toast(msg);
 }
-function draftRemoveChar(id) { draft.chars = draft.chars.filter(x => x !== id); saveDraft(); renderDraft(); }
-function draftRemoveCard(id) { draft.cards.delete(id); saveDraft(); renderDraft(); }
+function draftRemoveChar(id) {
+  if (!draft.chars.includes(id)) return;
+  const snap = activeContent();
+  const name = recordOfId(id)?.name || String(id);
+  draft.chars = draft.chars.filter(x => x !== id);
+  saveDraft(); renderDraft();
+  if (snap) recordUndo(`已移出角色「${name}」`, "移出角色", () => { applyDeckContent(snap.deckId, snap.content); });
+}
+function draftRemoveCard(id) {
+  const oldN = draft.cards.get(id) || 0;
+  if (!oldN) return;
+  const snap = activeContent();
+  const name = recordOfId(id)?.name || String(id);
+  draft.cards.delete(id);
+  saveDraft(); renderDraft();
+  if (snap) recordUndo(oldN > 1 ? `已从当前牌组移出「${name}」×${oldN}` : `已从当前牌组移出「${name}」`, "移出卡牌", () => { applyDeckContent(snap.deckId, snap.content); });
+}
 function draftSetCount(id, d) {
   const cur = draft.cards.get(id) || 0, next = cur + d;
   const e = recordOfId(id);
@@ -244,38 +333,91 @@ function draftSetCount(id, d) {
     draft.cards.set(id, next), saveDraft(), renderDraft();
   }
 }
-function draftClear() { draft.chars = []; draft.cards.clear(); saveDraft(); renderDraft(); toast("当前牌组已清空"); }
+function draftClear() {
+  const snap = activeContent();
+  const had = draft.chars.length || draft.cards.size;
+  draft.chars = []; draft.cards.clear(); saveDraft(); renderDraft();
+  if (had && snap) recordUndo("当前牌组已清空", "清空牌组", () => { applyDeckContent(snap.deckId, snap.content); });
+  else toast("当前牌组已清空");
+}
+/** 把当前解析 / 展示的牌组载入为活动牌组（可撤销：整体内容替换）。 */
 function draftLoadCurrent() {
   if (!state.current) { toast("请先解析一个牌组", true); return; }
+  const snap = activeContent();
   draft.chars = [...state.current!.charIds];
   draft.cards = new Map(state.current!.order.flatMap(t => state.current!.groups[t].map(x => [x.id, x.count])));
-  saveDraft(); renderDraft(); renderDraftPanel(); toast("已载入当前牌组");
+  state.currentSource = "deck";
+  state.currentDeckId = activeDeckId;
+  saveDraft(); renderDraft(); renderDraftPanel();
+  if (snap) recordUndo("已载入当前牌组到活动牌组", "载入当前牌组", () => { applyDeckContent(snap.deckId, snap.content); });
+  else toast("已载入当前牌组");
+}
+/** 规则感知换牌：从当前牌组移除一张 fromId，加入一张 toId（角色或行动牌须同类型）。
+ *  保持总张数不变，并拒绝会产生新构筑错误 / 超限的替换；可撤销。 */
+export function draftSwapCard(fromId: number, toId: number): boolean {
+  fromId = Number(fromId); toId = Number(toId);
+  if (fromId === toId) return false;
+  const fromRec = recordOfId(fromId), toRec = recordOfId(toId);
+  if (!fromRec || !toRec || toRec.share == null) { toast("目标卡不可加入牌组", true); return false; }
+  const snap = activeContent();
+  if (!snap) return false;
+  const baseProblems = deckErrorSet(deckProblems());
+  if (isCharId(fromId) || isCharId(toId)) {
+    if (!isCharId(fromId) || !isCharId(toId)) { toast("只能同类型替换（角色换角色 / 行动牌换行动牌）", true); return false; }
+    if (!draft.chars.includes(fromId)) return false;
+    if (draft.chars.includes(toId)) { toast("该角色已在牌组中", true); return false; }
+    const nextChars = draft.chars.map(id => id === fromId ? toId : id);
+    const nextProblems = deckProblems({ chars: nextChars, cards: new Map(draft.cards) });
+    const fresh = nextProblems.find(p => !baseProblems.has(p.text));
+    if (fresh) { toast("不能换成该角色：" + fresh.text, true); return false; }
+    draft.chars = nextChars;
+  } else {
+    if (!draft.cards.get(fromId)) return false;
+    const max = copyLimit(toRec);
+    const curTo = draft.cards.get(toId) || 0;
+    if (curTo >= max) { toast(max === 1 ? `「${toRec.name}」是秘传牌，整套限 1 张` : `「${toRec.name}」同名卡最多 ${max} 张`, true); return false; }
+    const bad = (toRec.reqs.deck || []).find(r => !deckReqMet(r, draft.chars));
+    if (bad) { toast(`「${toRec.name}」无法加入：${reqGapText(bad, draft.chars)}`, true); return false; }
+    const nextCards = new Map(draft.cards);
+    const fromN = nextCards.get(fromId)!;
+    if (fromN <= 1) nextCards.delete(fromId); else nextCards.set(fromId, fromN - 1);
+    nextCards.set(toId, curTo + 1);
+    const nextProblems = deckProblems({ chars: draft.chars, cards: nextCards });
+    const fresh = nextProblems.find(p => !baseProblems.has(p.text));
+    if (fresh) { toast("换牌会产生新的构筑问题：" + fresh.text, true); return false; }
+    draft.cards.clear();
+    for (const [k, v] of nextCards) draft.cards.set(k, v);
+  }
+  saveDraft(); renderDraft(); renderDraftPanel();
+  recordUndo(`已把「${fromRec.name}」换成「${toRec.name}」`, "换牌", () => { applyDeckContent(snap.deckId, snap.content); });
+  return true;
 }
 /* 构筑规则校验：生成分享码的硬性检查，也是管理面板里的实时提示。
    返回结构化条目：text 给人读；ids 是关联卡，供「点击违规定位到卡」用
    （全局计数类问题没有单卡可指，ids 为空 → 界面上不可点）。 */
-function deckProblems(): Array<{ text: string; ids: number[] }> {
+function deckProblems(d: Draft = draft): Array<{ text: string; ids: number[] }> {
   const errs: Array<{ text: string; ids: number[] }> = [];
-  if (draft.chars.length !== 3) errs.push({ text: `需要 3 名角色（当前 ${draft.chars.length}）`, ids: [] });
+  const cardCount = [...d.cards.values()].reduce((a, c) => a + c, 0);
+  if (d.chars.length !== 3) errs.push({ text: `需要 3 名角色（当前 ${d.chars.length}）`, ids: [] });
   /* 同一角色不能带两次：草稿添加与社区导入都走这条校验（官方规则如此） */
-  if (new Set(draft.chars).size !== draft.chars.length) {
-    const dup = draft.chars.filter((id, i) => draft.chars.indexOf(id) !== i);
+  if (new Set(d.chars).size !== d.chars.length) {
+    const dup = d.chars.filter((id, i) => d.chars.indexOf(id) !== i);
     errs.push({ text: `角色不能重复（${dup.map(id => recordOfId(id)?.name || id).join("、")}）`, ids: dup });
   }
-  if (draftTotal() !== 30) errs.push({ text: `需要 30 张行动牌（当前 ${draftTotal()}）`, ids: [] });
-  const legend = [...draft.cards].filter(([id]) => copyLimit(id) === 1);
+  if (cardCount !== 30) errs.push({ text: `需要 30 张行动牌（当前 ${cardCount}）`, ids: [] });
+  const legend = [...d.cards].filter(([id]) => copyLimit(id) === 1);
   const legendCount = legend.reduce((a, [, c]) => a + c, 0);
   if (legendCount > 1) errs.push({ text: `秘传牌整套限 1 张（当前 ${legendCount}）`, ids: legend.map(([id]) => id) });
-  const over = [...draft.cards].filter(([id, c]) => c > copyLimit(id));
+  const over = [...d.cards].filter(([id, c]) => c > copyLimit(id));
   if (over.length) errs.push({ text: `${over.length} 种卡牌超过同名上限（${over.map(([id]) => recordOfId(id)?.name || id).join("、")}）`, ids: over.map(([id]) => id) });
   /* 牌组限制（才能加入牌组的门槛）：当前 3 名角色是否满足每张卡的构筑依赖。
      同一缺口归并成一条，避免整齐的共鸣套刷出十几行重复提示。 */
   const byReq = new Map();
-  for (const [id] of draft.cards) {
+  for (const [id] of d.cards) {
     const e = recordOfId(id);
     if (!e) continue;
     for (const r of (e ? e.reqs.deck : [])) {
-      if (deckReqMet(r, draft.chars)) continue;
+      if (deckReqMet(r, d.chars)) continue;
       const k = r.code + "|" + (r.tag || r.name || "");
       if (!byReq.has(k)) byReq.set(k, { req: r, names: [], ids: [] });
       const g = byReq.get(k);
@@ -284,7 +426,7 @@ function deckProblems(): Array<{ text: string; ids: number[] }> {
     }
   }
   for (const { req, names, ids } of byReq.values())
-    errs.push({ text: `${reqGapText(req, draft.chars)}——${names.join("、")}`, ids });
+    errs.push({ text: `${reqGapText(req, d.chars)}——${names.join("、")}`, ids });
   return errs;
 }
 /* 加入前预检：详情页行动行下方提前说明「点了会发生什么」，避免加完才 toast 报错。
@@ -399,6 +541,22 @@ function renderDraftPanel() {
       ${i.ids.length ? `<button class="ana-go" data-vgoto="${i.ids.join(",")}" title="定位：打开第一张关联卡">定位</button>` : ""}
       ${i.ver ? `<span class="ana-tag">${esc(i.ver)}</span>` : ""}</div>`;
   const issues = analysis.issues.map(issueHtml).join("");
+  /* 规则感知换牌建议：把「医生指出问题」接成「可以直接换哪张」。
+     仅在通过硬规则 / 警告检查的候选上给出，绝不建议会造成新问题的替换。 */
+  const swaps = replacementTargets(draft, { ver: anaVer, limitTargets: 3, limitCandidates: 3 });
+  const swapHtml = swaps.length ? `<details class="ana-sug" open>
+      <summary>换牌建议 <small>试算规则后的候选 · 换上不新增错误 / 警告</small></summary>
+      ${swaps.map(t => `<div class="sug-target">
+        <div class="sug-head"><b>${t.reason.startsWith("缺卡") ? "缺卡" : "问题"}「${esc(t.name)}」</b><small>${esc(t.reason)}</small></div>
+        ${t.candidates.map(c => `<div class="sug-row">
+          <button class="sug-name" data-vgoto="${c.id}" title="查看详情">${esc(c.name)}</button>
+          <span class="sug-meta">${esc(c.meta)}</span>
+          <span class="sug-why">${esc(c.why)}</span>
+          <button class="lbtn sug-swap" data-sugfrom="${t.removeId}" data-sugto="${c.id}" title="把一张「${esc(t.name)}」换成「${esc(c.name)}」（可撤销）">换入</button>
+        </div>`).join("")}
+      </div>`).join("")}
+      <div class="ana-hint">只按规则、费用、标签、效果摘要与拥有状态排序，不是强度评分；点「换入」可撤销。</div>
+    </details>` : "";
   const stats = analysis.stats;
   const fxParts = [stats.maxHit ? `峰值伤害 ${stats.maxHit}` : "", stats.heals ? `治疗牌 ${stats.heals}` : "", stats.shields ? `护盾牌 ${stats.shields}` : ""].filter(Boolean);
   const anaStats = `平均 ${stats.avgDice.toFixed(2)} 骰 · 0 骰 ${stats.zeroCost} 张 · 战斗行动 ${stats.combatActions}/${stats.cardCount} · 支援 ${stats.support} · 武器 ${stats.weapons} · 圣遗物 ${stats.artifacts}${fxParts.length ? " · " + fxParts.join(" · ") : ""}`;
@@ -468,6 +626,7 @@ function renderDraftPanel() {
       <div class="ana-head"><div class="dp-type">牌组医生</div>${verSel}</div>
       <div class="ana-stats">${esc(anaStats)}</div>
       ${issues || `<div class="ana-ok">按${anaVer ? esc(anaVer) : "最新版本"}未发现落空或超限的构筑问题。</div>`}
+      ${swapHtml}
       ${missHtml}
       ${simHtml}
     </div>`;
@@ -527,12 +686,27 @@ $("draftPanel").addEventListener("change", ev => {
   renderDraftPanel();
 });
 $("draftPanel").addEventListener("click", ev => {
+  const termBtn = (ev.target as HTMLElement).closest(".ana-rule[data-term]") as HTMLElement | null;
+  if (termBtn) {
+    ev.stopPropagation();
+    openTermName(termBtn.dataset.term || "");
+    return;
+  }
   if (!(ev.target as HTMLElement).closest("[data-ana-own]")) return;
   ev.stopPropagation();
   const ids = [...draft.cards.keys(), ...draft.chars];
+  const newIds = ids.filter(id => !isOwned(id) && recordOfId(id)?.share != null);
   const n = ids.length ? addOwned(ids) : 0;
   renderDraftPanel();
-  toast(ids.length ? (n ? `已标记 ${n} 张为已拥有` : "这套牌组的牌已全部标记为已拥有") : "当前牌组是空的，没有可标记的牌", !ids.length);
+  if (newIds.length) recordUndo(`已标记 ${n} 张为已拥有`, "标记整套牌为已拥有", () => { removeOwned(newIds); renderDraftPanel(); });
+  else toast(ids.length ? "这套牌组的牌已全部标记为已拥有" : "当前牌组是空的，没有可标记的牌", !ids.length);
+});
+/* 换牌建议：「换入」把一张问题 / 缺卡换成候选（draftSwapCard 内部校验 + 可撤销） */
+$("draftPanel").addEventListener("click", ev => {
+  const btn = (ev.target as HTMLElement).closest("[data-sugto]") as HTMLElement | null;
+  if (!btn) return;
+  ev.stopPropagation();
+  draftSwapCard(Number(btn.dataset.sugfrom), Number(btn.dataset.sugto));
 });
 
 /* ---------- 核心牌标记（属于活动牌组的构筑事实） ----------
@@ -573,7 +747,7 @@ $("draftPanel").addEventListener("click", ev => {
   ev.stopPropagation();
   const d = activeDeck();
   if (!d) return;
-  if (restoreDeckRevision(d.id, Number(btn.dataset.dkrev))) toast("已恢复到该历史版本，可再次撤销");
+  if (restoreDeckRevision(d.id, Number(btn.dataset.dkrev))) { /* recordUndo 已给提示 */ }
   else toast("这个历史版本已失效", true);
 });
 /* 点击牌组项切换活动牌组（点在按钮/输入框上不切换） */
@@ -586,6 +760,7 @@ document.addEventListener("click", ev => {
 export function setActiveDeckById(id: number): void {
   if (!decks.some(x => x.id === id) || id === activeDeckId) return;
   activeDeckId = id;
+  saveDecks();
   syncFromActive(); renderDraft(); renderDraftPanel();
 }
 

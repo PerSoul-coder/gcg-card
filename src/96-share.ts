@@ -551,14 +551,15 @@ function drawQr(ctx: CanvasRenderingContext2D, text: string, x: number, y: numbe
   }
 }
 
-/** 单卡分享图绘制（薄层）：测量用离屏 ctx，卡面失败画卡壳。 */
-export async function renderCardShareCanvas(rec: GcgRecord, opts: { href?: string | null } = {}): Promise<HTMLCanvasElement> {
+/** 单卡分享图绘制（薄层）：测量用离屏 ctx，卡面失败画卡壳。
+ *  hash 可传 #card=ID@vX：时间机器停在旧版本时，图里的深链也落到那一版。 */
+export async function renderCardShareCanvas(rec: GcgRecord, opts: { href?: string | null; hash?: string } = {}): Promise<HTMLCanvasElement> {
   syncSharePalette();
   const SCALE = 2;
   const probe = document.createElement("canvas").getContext("2d")!;
   const measure: Measure = (t, f) => { probe.font = f; return probe.measureText(t).width; };
   const id = keyIdOf(rec.key);
-  const link = opts.href ? opts.href.split("#")[0] + "#card=" + id : null;
+  const link = opts.href ? opts.href.split("#")[0] + (opts.hash || ("#card=" + id)) : null;
   /* 先取图再布局：有真牌面时框高随图片天然比例（详情同语义，杜绝拉伸）；
      无牌面实体 imgFull(id) 返回的是圆盘图标——框回落 420:720 卡壳比例 */
   const hasFace = rec.art.hasFace;

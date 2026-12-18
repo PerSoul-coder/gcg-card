@@ -4,6 +4,7 @@
    （data-goto 复用 90-detail 的全局委托）。不参与筛选逻辑，也不写地址栏。 */
 import { STORAGE_KEYS } from "./core/resources";
 import { esc } from "./core/dom";
+import { bumpPersonal } from "./core/store";
 import { recordOfId } from "./data/records";
 import { cardArtHtml } from "./data/model";
 
@@ -19,6 +20,7 @@ export function loadRecentCards(): void {
 }
 function save(): void {
   try { localStorage.setItem(STORAGE_KEYS.recentCards, JSON.stringify(items)); } catch (e) {}
+  bumpPersonal("recent");
 }
 /** 前插一条（去重）；不进池的 id 直接忽略。 */
 export function pushRecentCard(id: number): void {

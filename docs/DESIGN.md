@@ -878,3 +878,13 @@ TermEntry desc/story 下沉后，同构哑弹与散落约定的清除：
 - `draftAddPreview` 在详情行动行下方提前说明角色槽 / 同名 / 秘传 / 总数 / 门槛 / 支援位问题，与 `deckProblems` 同一判定源。
 - 关系补充只做确定性数据：角色详情「样本同队」按社区样本出现次数统计，不引入胜率或强度结论。
 - 验收：`test-capabilities.mjs`、21/21 测试、`#v=` / 缺卡总账 / v5.0 影响 / 角色槽预检均通过浏览器实测。
+
+### 19.7 体验底座第二轮（2026-12-18）
+
+- **两类「当前牌组」显式化**：`state.currentSource` 只有 `share` / `deck`；`source=share` 时编辑个人草稿不覆盖正在看的外部分享码；`source=deck` 时 `saveDraft` 立刻把草稿投影到 `state.current`（不完整草稿同样投影，`code` 为空时禁用分享码生成）。
+- **投影单一来源**：`data/deck-view.ts` 的 `projectDeck` 同时供分享码解析与活动牌组同步使用，避免分组 / 字段投影两处漂移。
+- **撤销只允许栈顶**：`undoRecord` 校验记录 id 与栈顶一致；避免旧提示条把后续操作一并回滚。所有撤销闭包针对捕获的 `deckId` 恢复，不依赖撤销瞬间谁是活动牌组。
+- **换牌候选的两阶段校验**：初筛只做 O(1) 门槛 / 容量 / 元素骰检查并对前 18 个候选跑完整规则试算，控制打开管理面板的耗时；候选理由与排序均不构成强度评价。
+- **动态指令源**：`56-palette` 的 `setPaletteActions` 支持函数源，面板每次 `refresh` 重新求值；静态动作与上下文动作分开组装。
+- **overlay 新种类**：`views`（我的视图管理）沿用 `overlayStack` / `renderOverlay` / `core/layers`，不新增浮层体系；`86-saved-views` 与 `90-detail` 的函数级循环引用只在渲染时取用。
+- **验收**：`npm run check` 0 错误；`npm test` 22/22；`npm run build` / `build:site`；单文件约 1.51 MB / gzip 约 818 KB；浏览器实测换牌、撤销、管理面板与 390×844 布局。

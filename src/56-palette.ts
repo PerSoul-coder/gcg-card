@@ -28,25 +28,36 @@ export interface PaletteAction {
 }
 
 type PaletteItem = SearchItem;
+export type PaletteActionSource = PaletteAction[] | (() => PaletteAction[]);
 
-let actions: PaletteAction[] = [];
+let actionSource: PaletteActionSource = [];
 let open = false;
 let items: PaletteItem[] = [];
 let active = 0;
 let lastFocus: HTMLElement | null = null;
 let inited = false;
 
-/** 注册动作（由入口装配；后注册覆盖先注册，便于测试隔离）。 */
-export function setPaletteActions(list: PaletteAction[]): void {
-  actions = list.slice();
+/** 注册动作（由入口装配；后注册覆盖先注册，便于测试隔离）。
+ *  也接受函数：每次打开 / 输入时重新求值，用于「当前牌组 / 对比 / 撤销」这类
+ *  随上下文变化的指令，避免关闭面板后动作列表仍是旧状态。 */
+export function setPaletteActions(src: PaletteActionSource): void {
+  actionSource = Array.isArray(src) ? src.slice() : src;
 }
 export const paletteOpen = (): boolean => open;
 
 const norm = (s: string): string => String(s || "").toLowerCase().replace(/\s+/g, "");
 
+function currentActions(): PaletteAction[] {
+  try {
+    const list = typeof actionSource === "function" ? actionSource() : actionSource;
+    return Array.isArray(list) ? list : [];
+  } catch (e) { return []; }
+}
+
 /** 动作匹配：标签 / 说明 / 别名字串包含查询（整串匹配，避免单字乱命中）。 */
-export function paletteActionsFor(q: string, limit = 8): PaletteAction[] {
+export function paletteActionsFor(q: string, limit = 10): PaletteAction[] {
   const k = norm(q);
+  const actions = currentActions();
   if (!k) return actions.slice(0, limit);
   return actions.filter(a => norm(a.label + a.hint + (a.keywords || "")).includes(k)).slice(0, limit);
 }
@@ -57,7 +68,7 @@ function commandItem(a: PaletteAction): PaletteItem {
 }
 
 function buildItems(q: string): PaletteItem[] {
-  const parts = paletteActionsFor(q, q ? 6 : 18).map(commandItem);
+  const parts = paletteActionsFor(q, q ? 8 : 30).map(commandItem);
   /* provider 决定「哪些内容能被搜到」；palette 不再认识任何具体数据源。
      空查询只让带 empty() 的 provider 贡献最近浏览 / 我的视图。 */
   parts.push(...searchAllProviders(q, { limitPer: q ? 6 : 8, total: q ? 24 : 10 }));

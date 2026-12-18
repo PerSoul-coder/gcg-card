@@ -10,15 +10,20 @@
  * · 分享：`#v=` + URL 编码 JSON，自包含，不依赖对方本地记录；
  * · 应用：批量写回 85-views 的公开 setter，再重建列表，绝不绕过既有筛选管线。
  */
-import { $, copyText, toast } from "./core/dom";
+import { $, copyText, esc, toast } from "./core/dom";
 import { registerSearchProvider, type SearchItem } from "./core/search-registry";
-import { STORAGE_KEYS } from "./core/resources";
+import { ICON_X, STORAGE_KEYS } from "./core/resources";
+import { bumpPersonal } from "./core/store";
+import { overlayHashClear } from "./core/history";
+import { recordUndo } from "./core/undo";
 import {
   FILTER_DIMS, browseAsOf, browseState, emptyBrowseFilters, renderBrowse,
   setBrowseAsOf, setShowFavsOnly, setShowOwnedOnly, setShowUnbuildable,
   showFavsOnly, showOwnedOnly, showUnbuildable, syncBrowseHash,
 } from "./85-views";
 import { searchState } from "./70-search";
+import { state } from "./data/state";
+import { overlayClose, renderOverlay } from "./90-detail";
 
 export interface SavedViewSpec {
   v: 1;
@@ -55,8 +60,9 @@ function read(): SavedView[] {
 export function loadSavedViews(): void { list = read(); }
 export const savedViews = (): SavedView[] => list.slice();
 
-function persist(): void {
+function persist(origin?: string): void {
   try { localStorage.setItem(KEY, JSON.stringify(list)); } catch (e) {}
+  bumpPersonal("views", origin);
 }
 
 /** 当前屏幕 → 纯数据 spec（只保留可序列化、可分享的字段）。 */
@@ -90,6 +96,8 @@ export function applyViewSpec(spec: SavedViewSpec): boolean {
   setShowOwnedOnly(!!spec.w);
   setBrowseAsOf(spec.a || "");
   searchState.q = typeof spec.q === "string" ? spec.q : "";
+  /* 上一次检索态的分类 chip（只看「角色」等）不属于保存视图；不重置会让恢复后的结果被旧分类藏掉 */
+  searchState.filter = "";
   return true;
 }
 
@@ -125,8 +133,11 @@ export function openSavedView(id: string): boolean {
 }
 
 /* ---------- #v= 分享编码 ---------- */
+export function viewHashOf(spec: SavedViewSpec): string {
+  return "#v=" + encodeURIComponent(JSON.stringify(spec));
+}
 export function viewHash(): string {
-  return "#v=" + encodeURIComponent(JSON.stringify(captureViewSpec()));
+  return viewHashOf(captureViewSpec());
 }
 export function parseViewHash(hash: string): SavedViewSpec | null {
   const raw = String(hash || "").replace(/^#/, "");
@@ -175,3 +186,88 @@ export function promptSaveCurrentView(): void {
   const v = saveCurrentView(name);
   if (v) toast(`已保存视图「${v.name}」；Ctrl+K 可随时打开`);
 }
+
+/* ---------- 我的视图管理（overlay kind = views） ----------
+   命名视图能保存却无法改名 / 删除，是能力闭环上的缺口。这里给一个轻量管理页：
+   重命名（失焦或 Enter 提交）、应用、复制 #v= 链接、删除（可撤销）。 */
+export function renderSavedViewsView(): void {
+  const box = $("detail");
+  if (!box) return;
+  const rows = list.length
+    ? list.map(v => `<div class="sv-row" data-svrow="${v.id}">
+        <input class="sv-name" data-svid="${esc(v.id)}" value="${esc(v.name)}" maxlength="24" aria-label="视图名称">
+        <small>${v.spec.q ? "搜索：" + esc(v.spec.q) + " · " : ""}${v.spec.a ? esc(v.spec.a) + " · " : ""}${v.spec.filters ? Object.values(v.spec.filters).filter(Boolean).length + " 项筛选" : ""}</small>
+        <span class="sv-acts">
+          <button class="lbtn primary" data-svapply="${esc(v.id)}">应用</button>
+          <button class="lbtn" data-svcopy="${esc(v.id)}" title="复制 #v= 分享链接">复制链接</button>
+          <button class="lbtn sv-del" data-svdel="${esc(v.id)}" title="删除这个视图（可撤销）">${ICON_X}</button>
+        </span>
+      </div>`).join("")
+    : `<div class="empty-hint slim">还没有保存的视图。<br><small>在卡库筛选后按 Ctrl+K → 保存当前视图；这里会集中管理。</small></div>`;
+  box.innerHTML = `<div class="navbtns"><button title="关闭 (Esc)" data-act="close">${ICON_X}</button></div>
+    <div class="sv-view">
+      <div class="cmp-title">我的视图 <small>${list.length} / 20</small></div>
+      <div class="cmp-hint">命名视图保存筛选、排序、时间机器与检索词；应用后回到卡库。复制链接可把同一屏分享给别人；改名直接输入后回车 / 失焦。</div>
+      <div class="sv-list">${rows}</div>
+      <div class="sv-actions">
+        <button class="lbtn" data-svnew="1">保存当前视图…</button>
+        <button class="lbtn" data-svclose="1">关闭</button>
+      </div>
+    </div>`;
+}
+export function showSavedViewsManager(): void {
+  if (!list.length) loadSavedViews();
+  overlayHashClear();
+  state.overlayStack = [{ kind: "views" }];
+  renderOverlay();
+}
+document.addEventListener("click", ev => {
+  const t = ev.target as HTMLElement;
+  const hit = (sel: string): HTMLElement | null => (t && t.closest ? t.closest(sel) as HTMLElement | null : null);
+  const apply = hit("[data-svapply]");
+  if (apply) {
+    const id = apply.dataset.svapply || "";
+    state.overlayStack = []; overlayClose();
+    if (!openSavedView(id)) toast("视图不存在或已损坏", true);
+    return;
+  }
+  const copy = hit("[data-svcopy]");
+  if (copy) {
+    const v = list.find(x => x.id === copy.dataset.svcopy);
+    if (!v) return;
+    const link = location.href.split("#")[0] + viewHashOf(v.spec);
+    copyText(link).then(() => toast(`已复制「${v.name}」的分享链接`), () => toast("复制失败", true));
+    return;
+  }
+  const del = hit("[data-svdel]");
+  if (del) {
+    const idx = list.findIndex(x => x.id === del.dataset.svdel);
+    if (idx < 0) return;
+    const removed = list[idx];
+    list = list.filter(x => x.id !== removed.id);
+    persist();
+    renderSavedViewsView();
+    recordUndo(`已删除视图「${removed.name}」`, "删除视图", () => {
+      if (list.some(x => x.id === removed.id)) return;
+      list.splice(Math.min(idx, list.length), 0, removed);
+      persist();
+      if (state.overlayStack.length && state.overlayStack[state.overlayStack.length - 1].kind === "views") renderSavedViewsView();
+    });
+    return;
+  }
+  if (hit("[data-svnew]")) {
+    state.overlayStack = []; overlayClose();
+    promptSaveCurrentView();
+    return;
+  }
+  if (hit("[data-svclose]")) { state.overlayStack = []; overlayClose(); }
+});
+document.addEventListener("change", ev => {
+  const inp = (ev.target as HTMLElement).closest ? (ev.target as HTMLElement).closest("[data-svid]") as HTMLInputElement | null : null;
+  if (!inp) return;
+  const v = list.find(x => x.id === inp.dataset.svid);
+  if (!v) return;
+  const name = (inp.value || "").trim().slice(0, 24);
+  if (!name) { inp.value = v.name; return; }
+  if (name !== v.name) { v.name = name; v.at = Date.now(); persist(); toast(`已重命名为「${name}」`); }
+});

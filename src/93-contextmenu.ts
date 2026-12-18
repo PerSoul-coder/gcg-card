@@ -85,7 +85,7 @@ function deckRowMenu(id: number): CtxMenu | null {
   items.push({ label: "重命名", run: () => beginRenameDeck(id) });
   items.push({ label: "备注", hint: "对局思路 / 起手要素", run: () => beginEditNote(id) });
   items.push({ label: "创建副本", run: () => { if (duplicateDeck(id)) toast("已复制为新牌组"); } });
-  if (decks.length > 1) items.push({ sep: true, label: "" }, { label: "删除", danger: true, run: () => { deleteDeckById(id); toast("牌组已删除"); } });
+  if (decks.length > 1) items.push({ sep: true, label: "" }, { label: "删除", danger: true, run: () => { deleteDeckById(id); } });
   return { title: d.name, items };
 }
 

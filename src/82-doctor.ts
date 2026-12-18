@@ -12,12 +12,15 @@
  *
  * 与 80-deck 的关系：这里读 draft 门面与同名上限（唯一判定处），80-deck 渲染面板时调用
  * deckAnalysis。两者互相引用，但都只在调用时取用对方的函数，模块求值期没有依赖。 */
-import { draft } from "./80-deck";
-import { recordOfId } from "./data/records";
+import { copyLimit, deckProblems, draft } from "./80-deck";
+import { recordOfId, isCharId } from "./data/records";
 import { owned } from "./data/ownership";
-import { deckAvailability, historyOf, latestHistoryVersion, versionCmp } from "./data/history";
+import { availableAt, deckAvailability, historyOf, latestHistoryVersion, versionCmp } from "./data/history";
 import { ELE_ZH, WEAPON_ZH } from "./core/resources";
-import type { Deck, DeckAnalysis, DeckIssue, Draft, GcgRecord } from "./types";
+import { similarMeta, similarityScore } from "./core/similar";
+import { pool } from "./45-pool";
+import { deckReqMet } from "./30-deps";
+import type { Deck, DeckAnalysis, DeckIssue, DeckReq, Draft, GcgRecord, PoolEntry } from "./types";
 
 const ELE_CHAR_TO_CODE: Record<string, string> = {
   冰: "CRYO", 水: "HYDRO", 火: "PYRO", 雷: "ELECTRO", 风: "ANEMO", 岩: "GEO", 草: "DENDRO",
@@ -175,4 +178,196 @@ export function deckAnalysis(d: Draft = draft, ver = ""): DeckAnalysis {
     missing,
     stats: { avgDice: total ? dice / total : 0, zeroCost: zero, cardCount: total, combatActions: combat, fastActions: total - combat, support, weapons, artifacts, evolution: evo, maxHit, heals, shields },
   };
+}
+
+/* ---------- 规则感知换牌候选 ----------
+ * 医生负责诊断，这里回答「那换成什么」。候选必须同时满足：
+ *   1) 构筑硬规则：替换后不产生新的 deckProblems（槽位 / 门槛 / 上限 / 秘传总数）；
+ *   2) 医生警告不增加：替换后不出现比「只移除不使用牌」更多的新增 warn / err；
+ *   3) 版本可用：按指定历史版本校验时，候选在该版本已存在；
+ *   4) 相似度：同类型 / 同费用 / 标签 / 关联角色 / fx 摘要；标记是否已拥有。
+ * 只给确定性候选与理由，不预测强度。 */
+export interface SwapCandidate {
+  id: number;
+  name: string;
+  score: number;
+  why: string;
+  meta: string;
+  owned: boolean;
+}
+export interface SwapTarget {
+  removeId: number;
+  name: string;
+  reason: string;
+  kind: "char" | "card";
+  candidates: SwapCandidate[];
+}
+interface SwapOpts { ver?: string; limit?: number }
+
+function cloneDraft(d: Draft): Draft {
+  return { chars: [...d.chars], cards: new Map(d.cards) };
+}
+function removedDraft(d: Draft, id: number): Draft | null {
+  const next = cloneDraft(d);
+  if (isCharId(id)) {
+    if (!next.chars.includes(id)) return null;
+    next.chars = next.chars.filter(x => x !== id);
+  } else {
+    const n = next.cards.get(id) || 0;
+    if (!n) return null;
+    if (n <= 1) next.cards.delete(id); else next.cards.set(id, n - 1);
+  }
+  return next;
+}
+function swapDraft(d: Draft, fromId: number, toId: number): Draft | null {
+  if (fromId === toId) return null;
+  const toRec = recordOfId(toId);
+  if (!toRec || toRec.share == null || toRec.flags.enemy) return null;
+  const next = cloneDraft(d);
+  const fromIsChar = isCharId(fromId), toIsChar = isCharId(toId);
+  if (fromIsChar || toIsChar) {
+    if (!fromIsChar || !toIsChar) return null;
+    if (!next.chars.includes(fromId) || next.chars.includes(toId)) return null;
+    next.chars = next.chars.map(x => x === fromId ? toId : x);
+    return next;
+  }
+  if (!next.cards.get(fromId)) return null;
+  const curTo = next.cards.get(toId) || 0;
+  if (curTo >= copyLimit(toRec)) return null;
+  const bad = (toRec.reqs.deck || []).find(r => !deckReqMet(r, next.chars));
+  if (bad) return null;
+  const fromN = next.cards.get(fromId)!;
+  if (fromN <= 1) next.cards.delete(fromId); else next.cards.set(fromId, fromN - 1);
+  next.cards.set(toId, curTo + 1);
+  return next;
+}
+function issueKeys(a: DeckAnalysis): Set<string> {
+  return new Set(a.issues.filter(i => i.level === "err" || i.level === "warn").map(i => i.level + ":" + i.text));
+}
+/** 候选是否通过完整规则检查（只对通过初筛的前若干个做，避免 1000 次全量分析）。 */
+function passesRuleCheck(base: Draft, fromId: number, toId: number, ver?: string): Draft | null {
+  const toRec = recordOfId(toId);
+  if (!toRec) return null;
+  if (ver && ver !== latestHistoryVersion() && versionCmp(ver, latestHistoryVersion()) < 0 && !availableAt(toRec, ver)) return null;
+  const next = swapDraft(base, fromId, toId);
+  if (!next) return null;
+  const baseProblems = new Set(deckProblems(base).map(p => p.text));
+  const fresh = deckProblems(next).find(p => !baseProblems.has(p.text));
+  if (fresh) return null;
+  const without = removedDraft(base, fromId);
+  if (!without) return null;
+  const allow = issueKeys(deckAnalysis(without, ver || ""));
+  const after = deckAnalysis(next, ver || "");
+  for (const i of after.issues) {
+    if ((i.level === "err" || i.level === "warn") && !allow.has(i.level + ":" + i.text)) return null;
+  }
+  return next;
+}
+/** 某张牌的换牌候选（默认在全局卡池中取同类别 / 可构筑 / 版本可用者）。
+ *  缺牌（当前牌组里有但未拥有）时可传 ownedOnly 只看已拥有候选。 */
+export function replacementCandidates(removeId: number, d: Draft = draft, opts: SwapOpts & { ownedOnly?: boolean; reason?: string } = {}): SwapCandidate[] {
+  removeId = Number(removeId);
+  const baseRec = recordOfId(removeId);
+  const baseEntry = pool.find(x => x.id === removeId);
+  if (!baseRec || !baseEntry) return [];
+  const limit = Math.max(1, Math.min(8, opts.limit || 3));
+  const baseDraft = cloneDraft(d);
+  const baseProblems = new Set(deckProblems(baseDraft).map(p => p.text));
+  const ver = opts.ver || "";
+  const checkVer = !!ver && versionCmp(ver, latestHistoryVersion()) < 0;
+  const baseKindChar = isCharId(removeId);
+  const baseName = baseRec.name;
+  const teamEls = new Set(baseDraft.chars.map(id => recordOfId(id)?.stats.element).filter(Boolean));
+  const countCard = (pred: (r: GcgRecord) => boolean): number => {
+    let n = 0;
+    for (const [id, c] of baseDraft.cards) { const r = recordOfId(id); if (r && pred(r)) n += c; }
+    return n;
+  };
+  const supportN = countCard(r => r.typeZh === "支援牌");
+  const weaponN = countCard(r => r.stats.tagsRaw.includes("GCG_TAG_WEAPON"));
+  const artifactN = countCard(r => r.stats.tagsRaw.includes("GCG_TAG_ARTIFACT"));
+  const hasOffCost = (r: GcgRecord): boolean => (r.stats.cost || []).some(p => {
+    const t = String(p.type || "").replace(/^GCG_COST_DICE_/, "");
+    return !!ELE_ZH[t] && !teamEls.has(t);
+  });
+  const baseOffCost = hasOffCost(baseRec);
+
+  /* 初筛：只做 O(1) 的硬门槛与相似度打分，不跑牌组分析。 */
+  const shortlist: Array<{ entry: PoolEntry; score: number; why: string[]; owned: boolean }> = [];
+  for (const x of pool) {
+    if (x.id === removeId || x.share == null || x.enemy) continue;
+    if (baseKindChar ? x.kind !== "char" : x.kind !== "card") continue;
+    if (baseKindChar && x.name === baseName) continue;
+    if (opts.ownedOnly && !owned.has(x.id)) continue;
+    const rec = recordOfId(x.id);
+    if (!rec) continue;
+    if (checkVer && !availableAt(rec, ver)) continue;
+    if (x.kind === "card") {
+      const bad = (x.deckReqs || []).some(r => !deckReqMet(r as unknown as DeckReq, baseDraft.chars));
+      if (bad) continue;
+      /* 不新增容量 / 元素骰缺口：替换不能把一个原本合规的类别推过建议上限 */
+      const xr = x.tagsRaw || [];
+      if (rec.typeZh === "支援牌" && baseRec.typeZh !== "支援牌" && supportN >= 4) continue;
+      if (xr.includes("GCG_TAG_WEAPON") && !baseRec.stats.tagsRaw.includes("GCG_TAG_WEAPON") && weaponN >= 3) continue;
+      if (xr.includes("GCG_TAG_ARTIFACT") && !baseRec.stats.tagsRaw.includes("GCG_TAG_ARTIFACT") && artifactN >= 3) continue;
+      if (!baseOffCost && hasOffCost(rec)) continue;
+    } else if (baseDraft.chars.includes(x.id)) continue;
+    const sim = similarityScore(baseEntry, x);
+    const isOwn = owned.size > 0 && owned.has(x.id);
+    /* 已标记拥有时优先已拥有（可以立即在游戏里用），但不排除未拥有候选 */
+    const score = sim.score + (owned.size ? (isOwn ? 26 : 0) : 0);
+    const why = [...sim.why];
+    if (owned.size && isOwn) why.unshift("已拥有");
+    shortlist.push({ entry: x, score, why, owned: isOwn });
+  }
+  shortlist.sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name, "zh"));
+  const out: SwapCandidate[] = [];
+  /* 只对前 18 个候选做完整规则检查；绝大多数候选在初筛就能排除。 */
+  for (const s of shortlist.slice(0, 18)) {
+    if (!passesRuleCheck(baseDraft, removeId, s.entry.id, ver)) continue;
+    out.push({
+      id: s.entry.id, name: s.entry.name, score: s.score,
+      why: s.why.slice(0, 3).join(" · "),
+      meta: similarMeta(s.entry), owned: s.owned,
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** 当前牌组的换牌目标：先取医生警告 / 错误关联的牌，再取标记拥有后的缺卡。
+ *  每目标最多给 3 个通过规则检查的候选；没有候选的目标不返回。 */
+export function replacementTargets(d: Draft = draft, opts: { ver?: string; limitTargets?: number; limitCandidates?: number } = {}): SwapTarget[] {
+  const chars = d.chars.length, total = [...d.cards.values()].reduce((a, c) => a + c, 0);
+  if (!chars && !total) return [];
+  const ver = opts.ver || "";
+  const analysis = deckAnalysis(d, ver);
+  const targetOrder: Array<{ id: number; reason: string }> = [];
+  const seen = new Set<number>();
+  const add = (id: number, reason: string): void => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    if (!recordOfId(id)) return;
+    if (isCharId(id) ? !d.chars.includes(id) : !d.cards.get(id)) return;
+    targetOrder.push({ id, reason });
+  };
+  const LV = { err: "错误", warn: "警告", info: "建议" };
+  for (const i of analysis.issues) {
+    if (i.level === "info") continue;
+    const short = i.text.length > 30 ? i.text.slice(0, 30) + "…" : i.text;
+    for (const id of i.ids) add(id, `${LV[i.level]} · ${short}`);
+  }
+  for (const m of analysis.missing) add(m.id, `缺卡 · ${m.kind || "其他"}`);
+  const limitTargets = Math.max(1, Math.min(6, opts.limitTargets || 4));
+  const limitCandidates = Math.max(1, Math.min(5, opts.limitCandidates || 3));
+  const out: SwapTarget[] = [];
+  for (const t of targetOrder) {
+    const rec = recordOfId(t.id);
+    if (!rec) continue;
+    const candidates = replacementCandidates(t.id, d, { ver, limit: limitCandidates, reason: t.reason });
+    if (!candidates.length) continue;
+    out.push({ removeId: t.id, name: rec.name, reason: t.reason, kind: isCharId(t.id) ? "char" : "card", candidates });
+    if (out.length >= limitTargets) break;
+  }
+  return out;
 }

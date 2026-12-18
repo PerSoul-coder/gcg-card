@@ -8,6 +8,7 @@ import { compareState, renderCompareView, renderDeckDiffView } from "./88-compar
 import { renderQrView } from "./97-qr";
 import { renderTextImportView } from "./98-textimport";
 import { renderCacheView } from "./49-cache";
+import { renderSavedViewsView } from "./86-saved-views";
 import { R_STYLE, reqElement } from "./30-deps";
 import { pushRecentCard, refreshRecentStrip } from "./46-recent";
 import { exportActionOf } from "./95-export";
@@ -156,8 +157,12 @@ function pagerContextFor(id) {
   if (state.currentView === "browse") {
     const ids = browseVisibleIds();
     if (ids.includes(id)) return ids;
+    return [id];
   }
-  return state.deckOrder.includes(id) ? state.deckOrder : [id];
+  /* 从牌组卡面 / 列表进入才用牌组翻页顺序；资料库、技能页、对比等入口
+     不应因为这张牌碰巧在个人牌组里就套用牌组翻页上下文。 */
+  if ((state.currentView === "grid" || state.currentView === "list") && state.deckOrder.includes(id)) return state.deckOrder;
+  return [id];
 }
 function detailView(id: number, ids?: number[]): OverlayEntry {
   const list = ids && ids.length ? ids.slice() : [id];
@@ -178,6 +183,7 @@ const OVERLAY_RENDER: Record<string, (v: OverlayEntry) => void> = {
   qr: renderQrView,
   textimport: renderTextImportView,
   cache: renderCacheView,
+  views: renderSavedViewsView,
   detail: renderDetailView,
 };
 function renderOverlay(resetScroll = false) {
@@ -787,8 +793,9 @@ function showHelp() {
 Esc　逐层回退：灯箱 → 概念下钻（每次退一层）→ 关闭弹层 → 牌组管理面板 → 历史面板 → 下拉菜单
 ← / →　详情页翻页（同级列表内相邻项）；灯箱打开时切上一张 / 下一张
 ↑ ↓ ← →　卡库网格内移动焦点（焦点在网格上时生效），Enter 打开详情
-Ctrl/⌘+K　全局搜索与指令（找卡 / 概念 / 打开任一功能）
-Ctrl+P　打印当前列表视图
+Ctrl/⌘+K　全局搜索与指令（找卡 / 概念 / 打开任一功能；空查询含「当前牌组」动作）
+Ctrl/⌘+Z　撤销最近一步（移出牌 / 清空 / 删除牌组 / 对局 / 标记拥有等，提示条也可点撤销）
+Ctrl+P　切到牌组列表视图并打印牌表（不在输入框时生效）
 
 <b>五个页签各管一件事</b>
 · <b>卡库浏览</b>：找牌。先按类别 / 元素 / 费用 / 伤害 / 目标等筛选，再在结果内检索；类别数字是「可构筑 / 不可构筑」双计数，对局实体与历史变体默认折叠。
@@ -811,6 +818,8 @@ Ctrl+P　打印当前列表视图
 · 「加入牌组」把卡牌加入底部牌组栏：同名卡 2 张（秘传整套限 1 张），按钮显示份数，加满变「已满」，「移出」一次清空。
 · 限制分两组：牌组限制（加入前校验，管理面板列出缺口）与打出限制（对局中生效）；卡面左上角徽标是同一套信息的简写。
 · 牌组医生在「管理」面板底部：错误（按所选版本不合法）/ 警告（规则上会落空：武器没人能装、元素幻变队伍不符）/ 建议（支援区上限、平均费用）。每条都能跳规则、定位关联卡。
+· 医生下方「换牌建议」给出通过规则试算的候选（换入后不新增错误 / 警告）；点「换入」即替换一张，可撤销。缺卡时已拥有的候选排前。
+· 危险操作都有撤销：删除牌组、清空牌组 / 对局、清空拥有、移出牌卡、恢复历史版本、换牌，提示条点「撤销」或按 Ctrl/⌘+Z；只能撤销最近一步。
 · 「牌组工具」里：加载示例牌组、历史记录、牌组对比、备份与恢复、导入文本牌表、打印。
 
 <b>社区样本与统计的口径</b>
@@ -1068,6 +1077,10 @@ document.addEventListener("error", ev => {
 document.addEventListener("keydown", ev => {
   if (!$("overlay").classList.contains("show")) return;
   if (lightboxOpen()) return;
+  /* 下拉框（时间机器版本选择）里的 ←/→ 属于原生控件；不能再同时触发翻卡 */
+  const t = ev.target as HTMLElement | null;
+  const tag = ((t && t.tagName) || "").toLowerCase();
+  if (tag === "input" || tag === "textarea" || tag === "select" || !!(t && (t as HTMLElement).isContentEditable)) return;
   if (ev.key === "ArrowLeft") modalStep(-1);
   if (ev.key === "ArrowRight") modalStep(1);
 });

@@ -17,6 +17,7 @@ import { ELE_ZH, tagZh, eleIcon, ICON_X, ICON_SWAP } from "./core/resources";
 import { overlayHashClear } from "./core/history";
 import { esc, setStatus, toast } from "./core/dom";
 import { cardArtHtml } from "./data/model";
+import { similarMeta, similarityScore } from "./core/similar";
 
 import { navBar } from "./90-detail";
 
@@ -135,37 +136,9 @@ function compareRows(ids) { return compareData(ids).rows; }
 /* ---------- 相似卡替换建议 ----------
    候选来自全量卡池（可构筑卡），行动牌要求同类型，再按同费用 / 同角色 /
    标签重合加权；角色牌按同元素与标签重合。只给建议，不改变牌组。 */
-function simMeta(x: PoolEntry): string {
-  if (x.kind === "char") return `${x.enemy ? "魔物" : "角色"} · 生命 ${x.hp} · 充能 ${x.energy}`;
-  return `${x.type}${costText(x.playCost) ? " · " + costText(x.playCost) : " · 无费用"}`;
-}
+function simMeta(x: PoolEntry): string { return similarMeta(x); }
 function simScore(base: PoolEntry, cand: PoolEntry) {
-  let score = 0;
-  const why: string[] = [];
-  if (base.kind === "card") {
-    if (base.typeRaw === cand.typeRaw) { score += 40; why.push("同类型"); }
-    if (base.dice === cand.dice) { score += 22; why.push("同费用"); }
-    if (base.energyCost === cand.energyCost) score += 6;
-    if (base.relatedId != null && base.relatedId === cand.relatedId) { score += 14; why.push("同角色"); }
-  } else {
-    if (base.element && base.element === cand.element) { score += 30; why.push("同元素"); }
-    if (base.energy === cand.energy) score += 8;
-  }
-  if (base.element && base.element === cand.element) score += 8;
-  const shared = base.tags.filter(t => cand.tags.includes(t));
-  if (shared.length) { score += shared.length * 6; why.push("标签 " + shared.slice(0, 2).join("·")); }
-  /* 效果相似（构建期 fx 摘要）：同伤害类型 / 伤害档位相同 / 都能治疗或套盾。
-     只在两边都有摘要时参与——没有摘要的牌（纯抽牌 / 减费）不会被硬凑成「相似伤害」。 */
-  const fa = base.fx || {}, fb = cand.fx || {};
-  if (fa.d != null && fb.d != null) {
-    const same = (fa.e || []).filter(e => (fb.e || []).includes(e));
-    if (same.length) { score += 10; why.push(same.map(e => e === "物" ? "物理" : e).join("/") + "伤害"); }
-    if ((fa.d <= 2) === (fb.d <= 2) && (fa.d >= 5) === (fb.d >= 5)) score += 6;
-  }
-  if ((fa.h || 0) > 0 && (fb.h || 0) > 0) { score += 10; why.push("都能治疗"); }
-  if ((fa.s || 0) > 0 && (fb.s || 0) > 0) { score += 10; why.push("都能提供护盾"); }
-  if (!why.length) why.push(base.kind === "card" ? "同类型" : "同类别");
-  return { score, why };
+  return similarityScore(base, cand);
 }
 function similarCards(id: number, limit = 3) {
   id = Number(id);

@@ -12,6 +12,7 @@ import { charRecords, cardRecords, nameOfId, recordOfId, keyIdOf } from "./data/
 import type { GcgRecord, PoolEntry, PoolStats } from "./types";
 import { TYPE_ORDER } from "./data/model";
 import { STORAGE_KEYS } from "./core/resources";
+import { bumpPersonal } from "./core/store";
 
 /* 类型顺序来自 model.ts 的 TYPE_ORDER（唯一定义）；这里保留旧名以便既有调用处不变 */
 const POOL_TYPE_ORDER = TYPE_ORDER;
@@ -133,25 +134,26 @@ export function loadFavs(): void {
     if (Array.isArray(raw)) for (const id of raw) if (Number.isFinite(id)) favs.add(Number(id));
   } catch (e) {}
 }
-function saveFavs(): void {
+function saveFavs(origin?: string): void {
   try { localStorage.setItem(STORAGE_KEYS.favs, JSON.stringify([...favs])); } catch (e) {}
+  bumpPersonal("favs", origin);
 }
 export const isFav = (id: number): boolean => favs.has(Number(id));
 /** 切换收藏，返回切换后的状态。 */
-export function toggleFav(id: number): boolean {
+export function toggleFav(id: number, origin?: string): boolean {
   id = Number(id);
   if (favs.has(id)) favs.delete(id); else favs.add(id);
-  saveFavs();
+  saveFavs(origin);
   return favs.has(id);
 }
 /** 批量加入收藏（恢复备份用）：只收池内 id，返回实际新增数，一次性落盘。 */
-export function addFavs(ids: unknown[]): number {
+export function addFavs(ids: unknown[], origin?: string): number {
   let n = 0;
   for (const id of ids) {
     const num = Number(id);
     if (Number.isFinite(num) && num > 0 && recordOfId(num) && !favs.has(num)) { favs.add(num); n++; }
   }
-  if (n) saveFavs();
+  if (n) saveFavs(origin);
   return n;
 }
 /** 数据就绪后清掉失效 id（池里已不存在的卡）。 */
@@ -160,7 +162,7 @@ export function pruneFavs(): void {
   for (const id of favs) {
     if (!recordOfId(id)) { favs.delete(id); dirty = true; }
   }
-  if (dirty) saveFavs();
+  if (dirty) saveFavs("prune");
 }
 
 export { POOL_TYPE_ORDER, verTuple, verCmp, pool, poolVersion, poolStats, buildPool };

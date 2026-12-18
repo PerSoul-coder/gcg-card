@@ -3,22 +3,25 @@ import { closeHistoryPanel, decodeAndRender, looksLikeCode, renderHistory, resol
 import { $ } from "./core/dom";
 import { closeSuggest, moveSuggest, pushRecent, resetSuggestTimer, scheduleSuggest, searchState, selectSuggest, sugState } from "./70-search";
 import { overlayHashParse } from "./core/history";
-import { browseState, parseBrowseHash, renderBrowse, renderBrowseResults, renderGrid, renderList, setBrowseAsOf, setShowFavsOnly, setShowOwnedOnly, setShowUnbuildable, syncBrowseHash } from "./85-views";
+import { browseState, parseBrowseHash, renderBrowse, renderBrowseResults, renderGrid, renderList, setBrowseAsOf, setShowFavsOnly, setShowOwnedOnly, setShowUnbuildable, syncBrowseHash, syncCurrentFromActive, syncTileQty } from "./85-views";
 import { ensureData, onDataReady } from "./20-data";
-import { loadFavs, pool, pruneFavs } from "./45-pool";
-import { loadOwned, pruneOwned } from "./data/ownership";
+import { loadFavs, pool, pruneFavs, isFav } from "./45-pool";
+import { loadOwned, pruneOwned, isOwned, addOwned, removeOwned, owned } from "./data/ownership";
 import { loadMatches, pruneMatches } from "./data/matches";
 import { loadRecentCards, pruneRecentCards, refreshRecentStrip } from "./46-recent";
 import { termEntries } from "./40-concepts";
 import { skillOf, showSkill, renderSkillsView } from "./47-skills";
-import { beginRenameDeck, closeDraftPanel, deleteDeckById, draftClear, draftEncode, draftLoadCurrent, draftRemoveCard, draftRemoveChar, draftSetCount, duplicateDeck, loadDraft, newDeck, openDraftPanel, pruneDraft, renderDraft, renderDraftPanel, setActiveDeckById, syncFromActive, toggleDraftPanel } from "./80-deck";
-import { overlayClose, overlayOpen, showDetail, showDetailAt, showHelp, showTermModal, syncOverlayToHash, lightboxOpen, lightboxStep, closeLightbox } from "./90-detail";
+import { activeDeck, activeDeckId, beginRenameDeck, closeDraftPanel, deleteDeckById, draft, draftClear, draftEncode, draftLoadCurrent, draftRemoveCard, draftRemoveChar, draftSetCount, draftTotal, duplicateDeck, loadDraft, newDeck, openDraftPanel, pruneDraft, renderDraft, renderDraftPanel, setActiveDeckById, syncFromActive, toggleDraftPanel } from "./80-deck";
+import { overlayClose, overlayOpen, showDetail, showDetailAt, showHelp, showTermModal, syncOverlayToHash, lightboxOpen, lightboxStep, closeLightbox, renderOverlay, topView } from "./90-detail";
+import { compareState, showCompare } from "./88-compare";
+import { undoAvailable, undoLast, undoStack, recordUndo } from "./core/undo";
+import { subscribePersonal } from "./core/store";
 import { closePalette, openPalette, paletteOpen, setPaletteActions } from "./56-palette";
 import { bindSearchDeckNav, registerBuiltinSearchProviders } from "./72-search-providers";
-import { applyViewSpec, bindSavedViewNav, copyViewLink, loadSavedViews, parseViewHash, promptSaveCurrentView, registerSavedViewProvider } from "./86-saved-views";
+import { applyViewSpec, bindSavedViewNav, copyViewLink, loadSavedViews, parseViewHash, promptSaveCurrentView, registerSavedViewProvider, showSavedViewsManager } from "./86-saved-views";
 import { state } from "./data/state";
 import { recordOfId } from "./data/records";
-import { ICON_AUTO, ICON_DB, ICON_FONT, ICON_HELP, ICON_MOON, ICON_RANDOM, ICON_SEARCH, ICON_SUN, SAMPLE, STORAGE_KEYS } from "./core/resources";
+import { ICON_AUTO, ICON_DB, ICON_FONT, ICON_HELP, ICON_MOON, ICON_RANDOM, ICON_SEARCH, ICON_STAR, ICON_SUN, SAMPLE, STORAGE_KEYS } from "./core/resources";
 import { closeTopLayer } from "./core/layers";
 import { closeMenus, exportActionOf } from "./95-export";
 import { showTextImport } from "./98-textimport";
@@ -26,7 +29,7 @@ import { showCacheManager } from "./49-cache";
 import { setStatus, toast, copyText } from "./core/dom";
 import { dataReady } from "./20-data";
 
-import { applyKbHash, bindKbSwitch, openKb, renderKbView } from "./54-kb";
+import { applyKbHash, bindKbSwitch, openKb, renderKbResults, renderKbView } from "./54-kb";
 import { refreshSuggest } from "./70-search";
 
 /* ---------- 事件绑定 ---------- */
@@ -48,7 +51,7 @@ document.addEventListener("click", ev => {
 $("btnSample").addEventListener("click", () => {
   closeMenus();
   $<HTMLInputElement>("codeInput").value = SAMPLE;
-  decodeAndRender(SAMPLE).then(() => switchView("grid")).catch(() => {});
+  void decodeAndRender(SAMPLE).then(ok => { if (ok) switchView("grid"); }).catch(() => {});
 });
 /* 文本牌表回流导入（98-textimport：解析 → 确认弹页 → 载入为新牌组） */
 $("btnTextImport").addEventListener("click", () => { closeMenus(); showTextImport(); });
@@ -281,7 +284,6 @@ document.addEventListener("click", ev => {
   }
   else if (b.dataset.dkdel != null) {
     deleteDeckById(Number(b.dataset.dkdel));
-    toast("牌组已删除");
   }
   else if (b.id === "draftGen") {
     try {
@@ -291,7 +293,7 @@ document.addEventListener("click", ev => {
         () => toast("分享码已生成（自动复制失败，已填入顶部输入框）"));
       $<HTMLInputElement>("codeInput").value = code;
       closeDraftPanel();
-      decodeAndRender(code);
+      decodeAndRender(code).then(ok => { if (ok) syncCurrentFromActive(); });
     } catch (e) { toast((e as Error).message, true); }
   }
   else if (b.dataset.rmc != null) draftRemoveChar(Number(b.dataset.rmc));
@@ -320,9 +322,26 @@ document.addEventListener("keydown", ev => {
     lightboxStep(ev.key === "ArrowRight" ? 1 : -1);
     return;
   }
+  const target = ev.target as HTMLElement | null;
+  const tag = ((target && target.tagName) || "").toLowerCase();
+  const typing = tag === "input" || tag === "textarea" || tag === "select" || !!(target && (target as HTMLElement).isContentEditable);
+  /* Ctrl/⌘+Z：撤销最近一次可撤销操作（输入态交还给浏览器原生文本撤销）。
+     弹层打开（如刚在详情里移出卡牌）时也允许撤销；撤销闭包会刷新当前详情。 */
+  if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "z") {
+    if (typing) return;
+    const rec = undoLast();
+    if (rec) { ev.preventDefault(); toast(`已撤销：${rec.label}`); }
+    return;
+  }
   if (overlayOpen()) return;
-  const tag = ((ev.target as HTMLElement).tagName || "").toLowerCase();
-  if (tag === "input" || tag === "textarea" || tag === "select") return;
+  /* Ctrl/⌘+P：与帮助文案一致——先切到牌表列表再打印，避免从卡库/卡面直接打印出无关页面 */
+  if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "p") {
+    ev.preventDefault();
+    switchView("list");
+    setTimeout(() => { try { if (typeof window.print === "function") window.print(); } catch (e) {} }, 80);
+    return;
+  }
+  if (typing) return;
   /* ？打开帮助：只在无弹层时生效，避免误按把正在看的详情清掉 */
   if (ev.key === "?") { showHelp(); return; }
   /* 数字键与标签栏顺序一致：1 卡库 / 2 牌组卡面 / 3 牌组列表 */
@@ -485,8 +504,8 @@ function routeHash() {
   if (h) {   /* 分享码 */
     $<HTMLInputElement>("codeInput").value = h;
     return (async () => {
-      /* 外部分享链接：解析成功后直接进卡面视图，用户要的就是这副牌 */
-      try { await decodeAndRender(h); switchView("grid"); }
+      /* 外部分享链接：解析成功后直接进卡面视图，用户要的就是这副牌；失败留在原页 */
+      try { const ok = await decodeAndRender(h); if (ok) switchView("grid"); }
       catch (e) { setStatus("加载失败：" + (e as Error).message, "err"); }
     })();
   }
@@ -588,15 +607,74 @@ function setupPalette(): void {
     if (!act) { toast("导出动作不存在：" + id, true); return; }
     try { act.run(); } catch (e) { toast("导出失败：" + (e as Error).message, true); }
   };
-  setPaletteActions([
+  setPaletteActions(() => {
+    type DynAction = { group: string; label: string; hint?: string; keywords?: string; run: () => void };
+    const dyn: DynAction[] = [];
+    const curDeck = activeDeck();
+    if (curDeck) {
+      dyn.push({
+        group: "当前", label: `为「${curDeck.name}」记一局`, hint: "打开对局记录并预选这套牌组",
+        keywords: "match 对局 记一局 战绩 " + curDeck.name,
+        run: () => { leaveOverlay(); openKb("match", { matchDeckId: curDeck.id }); },
+      });
+    }
+    if (curDeck && (draft.chars.length || draftTotal() > 0)) {
+      dyn.push({
+        group: "当前", label: "复制当前牌组分享码", hint: "需 3 角色 + 30 张行动牌",
+        keywords: "share code 分享码 复制 " + curDeck.name,
+        run: () => {
+          leaveOverlay();
+          try {
+            const code = draftEncode();
+            $<HTMLInputElement>("codeInput").value = code;
+            copyText(code).then(() => toast("分享码已复制"), () => toast("复制失败", true));
+          } catch (e) { toast((e as Error).message, true); }
+        },
+      });
+      dyn.push({
+        group: "当前", label: "查看换牌建议", hint: "牌组管理里的医生诊断 + 规则校验候选",
+        keywords: "swap 换牌 建议 医生 " + curDeck.name,
+        run: () => { leaveOverlay(); openDraftPanel(); },
+      });
+      const unowned = [...new Set([...draft.chars, ...draft.cards.keys()])].filter(id => !isOwned(id) && recordOfId(id)?.share != null);
+      if (unowned.length) {
+        dyn.push({
+          group: "当前", label: `把「${curDeck.name}」标为已拥有`, hint: `标记 ${unowned.length} 张未拥有的牌`,
+          keywords: "owned 拥有 标记 " + curDeck.name,
+          run: () => {
+            leaveOverlay();
+            const n = addOwned(unowned, "palette");
+            renderDraftPanel();
+            if (n) recordUndo(`已把「${curDeck.name}」的 ${n} 张牌标为已拥有`, "标记牌组拥有", () => { removeOwned(unowned, "undo"); renderDraftPanel(); });
+          },
+        });
+      }
+    }
+    if (compareState.ids.length >= 2) {
+      dyn.push({
+        group: "当前", label: `打开卡牌对比（${compareState.ids.length} 张）`, hint: "对比已选卡牌的字段差异",
+        keywords: "compare 对比 已选",
+        run: () => { leaveOverlay(); showCompare(); },
+      });
+    }
+    const lastUndo = undoStack().slice(-1)[0];
+    if (lastUndo && undoAvailable()) {
+      dyn.push({
+        group: "当前", label: `撤销：${lastUndo.label}`, hint: "Ctrl/⌘+Z",
+        keywords: "undo 撤销 恢复",
+        run: () => { const rec = undoLast(); if (rec) toast(`已撤销：${rec.label}`); },
+      });
+    }
+    const base = [
     { group: "快捷", label: "保存当前视图", hint: "命名当前筛选 / 排序 / 时间机器", keywords: "view 视图 保存 书签", run: () => { leaveOverlay(); promptSaveCurrentView(); } },
     { group: "快捷", label: "复制当前视图链接", hint: "把这一屏筛选状态分享给别人", keywords: "view 视图 链接 分享", run: () => { leaveOverlay(); copyViewLink(); } },
+    { group: "快捷", label: "管理我的视图", hint: "重命名 / 删除 / 复制已保存视图的分享链接", keywords: "view 视图 管理 重命名 删除", run: () => { leaveOverlay(); showSavedViewsManager(); } },
     { group: "页面", label: "卡库浏览", hint: "筛选 / 检索全部卡牌", keywords: "browse 查卡 卡库", run: () => go("browse") },
     { group: "页面", label: "牌组 · 卡面", hint: "查看当前牌组的卡面", keywords: "deck grid 牌组", run: () => go("grid") },
     { group: "页面", label: "牌组 · 列表", hint: "按费用 / 类型查看牌表", keywords: "deck list 牌表", run: () => go("list") },
     { group: "页面", label: "技能图鉴", hint: "全部角色技能与装备特技", keywords: "skill 技能", run: () => go("skills") },
     { group: "页面", label: "资料库", hint: "版本 / 规则 / 社区 / 收藏 / 对局", keywords: "kb 资料 手册", run: () => go("kb") },
-    { group: "资料库", label: "版本动态", hint: "36 个版本的逐条调整", keywords: "version patch 更新", run: () => kb("ver") },
+    { group: "资料库", label: "版本动态", hint: "37 个版本的逐条调整", keywords: "version patch 更新", run: () => kb("ver") },
     { group: "资料库", label: "机制图谱", hint: "按机制看相关卡牌", keywords: "mech 机制 图谱", run: () => kb("mech") },
     { group: "资料库", label: "规则手册", hint: "11 章规则原文", keywords: "rule 规则", run: () => kb("rules") },
     { group: "资料库", label: "社区牌组", hint: "官方卡牌广场样本与 KQM", keywords: "square 广场 样本", run: () => kb("decks") },
@@ -623,7 +701,59 @@ function setupPalette(): void {
     { group: "导出", label: "CSV · 下载", hint: "Excel 可直接打开", keywords: "export csv excel 导出", run: runExport("csv") },
     { group: "导出", label: "牌组分享图 · PNG", hint: "含卡面 / 费用分布 / 二维码", keywords: "export png share 导出 分享图", run: runExport("png") },
     { group: "导出", label: "分享码二维码", hint: "扫码打开本页并解析当前牌组", keywords: "export qr code 导出 二维码", run: runExport("qr") },
-  ]);
+    ];
+    return [...dyn, ...base];
+  });
+}
+
+/* ---------- 跨界面个人数据同步 ----------
+   store 的版本广播只负责「有人改了」；这里把它落到可见界面上：
+   收藏在详情与卡库瓦片之间即时一致，拥有状态同步详情按钮 / 医生面板 / 资料库进度，
+   活动牌组变化时同步瓦片数量、医生与已打开详情。 */
+function syncFavUI(): void {
+  if (typeof document.querySelectorAll !== "function") return;
+  const nodes = document.querySelectorAll("[data-fav]");
+  for (const node of Array.from(nodes) as HTMLElement[]) {
+    const id = Number(node.dataset.fav);
+    if (!Number.isFinite(id)) continue;
+    const on = isFav(id);
+    node.classList.toggle("on", on);
+    node.setAttribute("aria-pressed", String(on));
+    node.title = on ? "取消收藏" : "收藏";
+    const inDetail = node.closest && node.closest("#detail");
+    if (inDetail) node.innerHTML = `${ICON_STAR} ${on ? "已收藏" : "收藏"}`;
+  }
+}
+function syncOwnedUI(): void {
+  const top = overlayOpen() ? topView() : null;
+  if (top && top.kind === "detail" && typeof document.querySelector === "function") {
+    const btn = document.querySelector('#detail [data-act="own"]') as HTMLElement | null;
+    if (btn) {
+      const has = isOwned(top.id);
+      btn.classList.toggle("on", has);
+      btn.setAttribute("aria-pressed", String(has));
+      btn.textContent = has ? "✓ 已拥有" : "拥有";
+      btn.title = has ? "取消「已拥有」标记" : "标记为游戏里已拥有——牌组医生据此列出缺卡清单与获取方式";
+    }
+  }
+  const panel = $("draftPanel");
+  if (panel && panel.classList.contains("show")) renderDraftPanel();
+  if (state.currentView === "kb") renderKbResults();
+}
+function setupPersonalSync(): void {
+  subscribePersonal(change => {
+    if (change.scope === "favs") { syncFavUI(); return; }
+    if (change.scope === "owned") { syncOwnedUI(); return; }
+    if (change.scope === "matches") {
+      if (state.currentView === "kb") renderKbResults();
+      return;
+    }
+    if (change.scope === "decks") {
+      if (typeof syncTileQty === "function") syncTileQty();
+      if (state.currentView === "kb") renderKbResults();
+      if (overlayOpen() && topView()?.kind === "detail") renderOverlay();
+    }
+  });
 }
 
 /* 启动入口：由 main.ts 在所有模块体求值完毕后调用。
@@ -642,17 +772,13 @@ export function boot(): void {
   bindSearchDeckNav(id => { setActiveDeckById(id); switchView("grid"); });
   bindSavedViewNav(() => switchView("browse"));
   renderDraft();
-  /* 刷新后恢复牌组视图：state.current 是内存态，不持久化；若当前牌组已完整，
-     静默重建卡面 / 列表（不写地址栏、不写历史、不改状态栏），避免「牌组栏显示
-     3/3 + 30/30，卡面页却写尚未解析」。不完整草稿仍由管理面板编辑。
-     必须等数据就绪再编码：draftEncode 依赖 shareOfId / 同名上限，启动早期记录索引为空。 */
+  setupPersonalSync();
+  /* 刷新后恢复活动牌组的卡面 / 列表 / 概览投影：不再要求牌组已经凑满 30 张，
+     未完成的草稿也能在卡面视图看到；只恢复当前牌组视图，不覆盖分享码深链。 */
   const bootHash = location.hash.replace(/^#/, "").trim();
-  const bootIsViewHash = !bootHash || ["b=", "kb=", "card=", "t=", "s=", "q="].some(p => bootHash.startsWith(p));
+  const bootIsViewHash = !bootHash || ["b=", "kb=", "card=", "t=", "s=", "q=", "v="].some(p => bootHash.startsWith(p));
   if (bootIsViewHash) void ensureData().then(() => {
-    try {
-      const savedCode = draftEncode();
-      if (savedCode) void decodeAndRender(savedCode, { noHash: true, noHistory: true, silent: true });
-    } catch (e) { /* 草稿不完整：保持空态，不打扰启动 */ }
+    try { syncCurrentFromActive(); } catch (e) { /* 数据异常时保持空态 */ }
   }).catch(() => { /* 数据加载失败由路由 / 加载器统一报错，这里不重复冒泡 */ });
   setupPalette();
   try {
